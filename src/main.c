@@ -34,7 +34,7 @@
 #include "re4_texture_signature.h"
 
 #ifndef WS_VERSION
-#define WS_VERSION "1.1.8"
+#define WS_VERSION "1.1.9"
 #endif
 
 /* ================================================================ textos */
@@ -4692,13 +4692,13 @@ static void draw_update_notes(void) {
     vita2d_draw_rectangle(x + 32, y + 111, w - 64, 4, col_alpha(C_LINE, p));
     /* Concise, user-visible update notes MUST change with every release. */
     static const char *pt[] = {
-        "RE4: reconhecimento das texturas instaladas.",
-        "Somente o pacote ativo aparece como instalado.",
-        "Detecção de texturas instaladas manualmente."};
+        "RE4: espelhos MediaFire para os dados.",
+        "Troca de servidor em caso de falha no Drive.",
+        "Validação SHA-256 mantida em todas as partes."};
     static const char *en[] = {
-        "RE4: installed texture detection fixed.",
-        "Only the active texture pack is marked installed.",
-        "Manually installed textures are recognized."};
+        "RE4: MediaFire mirrors for game data.",
+        "Automatic fallback when Drive downloads fail.",
+        "SHA-256 verification retained for every part."};
     for (int i = 0; i < 3; i++) {
         utf8_to_latin1(lang == LANG_PT ? pt[i] : en[i], details[i], sizeof(details[i]));
         body_draw(details[i], x + 40, y + 138 + i * 52, col_alpha(C_WHITE, p));

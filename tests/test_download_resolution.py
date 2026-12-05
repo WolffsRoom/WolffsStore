@@ -14,7 +14,7 @@ class DownloadResolutionTests(unittest.TestCase):
         cls.main=(ROOT/"src/main.c").read_text("utf-8")
 
     def test_mediafire_page_timeout_does_not_block_other_mirrors(self):
-        self.assertIn("net_fetch_timeout(page_url, &size, 15L)",self.jobs)
+        self.assertIn("net_fetch_timeout(page_url, &size, 15L)",self.net)
         self.assertIn("char *net_fetch_timeout(",self.net)
         self.assertIn("curl_easy_setopt(c, CURLOPT_TIMEOUT, seconds > 0 ? seconds : 60L)",self.net)
         self.assertIn("for (int attempt = 0; attempt <= j->nmirrors; attempt++)",self.jobs)

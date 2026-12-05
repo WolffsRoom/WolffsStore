@@ -34,6 +34,6 @@ class ClosedPollResultsTests(unittest.TestCase):
         cmake=(ROOT/'CMakeLists.txt').read_text(encoding='utf-8')
         self.assertIn('set(WS_TITLEID "WFFS00042")',cmake)
         self.assertIn('set(WS_UPDATER_TITLEID "WFFS00043")',cmake)
-        self.assertIn('set(WS_FILE_VERSION "1.1.8")',cmake)
+        self.assertIn('set(WS_FILE_VERSION "1.1.9")',cmake)
 if __name__=='__main__':
     unittest.main()

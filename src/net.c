@@ -119,6 +119,32 @@ char *net_fetch_timeout(const char *url, int *size, long seconds) {
     return m.buf;
 }
 
+/* Resolve o botão do MediaFire sem depender de links temporários. */
+int net_resolve_mediafire(const char *page_url, char *out, size_t cap) {
+    int size = 0;
+    /* The public MediaFire HTML can stall indefinitely on Vita TLS/CDN.
+     * Give up after 15s so another mirror can be attempted. */
+    char *html = net_fetch_timeout(page_url, &size, 15L);
+    if (!html) return -1;
+    char *btn = strstr(html, "id=\"downloadButton\"");
+    char *href = NULL, *scan = html;
+    while (btn && (scan = strstr(scan, "href=\"")) && scan < btn) {
+        href = scan + 6;
+        scan += 6;
+    }
+    int result = -1;
+    if (href && !strncmp(href, "https://download", 16)) {
+        const char *end = strchr(href, '"');
+        if (end && end > href && (size_t)(end - href) < cap) {
+            memcpy(out, href, (size_t)(end - href));
+            out[end - href] = 0;
+            if (strstr(out, ".mediafire.com/")) result = 0;
+        }
+    }
+    free(html);
+    return result;
+}
+
 char *net_fetch(const char *url, int *size) {
     return net_fetch_timeout(url, size, 60L);
 }
@@ -344,6 +370,23 @@ int net_download(const char *url, const char *path, NetProgress *pr) {
         }
         snprintf(err, sizeof(err), "%s", curl_easy_strerror(r));
         return NET_ERR;
+    }
+    /* Drive may send a quota HTML page with HTTP 200. */
+    if (!strncmp(url, "https://drive.usercontent.google.com/", 37) ||
+        !strncmp(url, "https://drive.google.com/", 25)) {
+        char prefix[4097];
+        SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
+        int count = fd >= 0 ? sceIoRead(fd, prefix, sizeof(prefix) - 1) : -1;
+        if (fd >= 0) sceIoClose(fd);
+        if (count > 0) {
+            prefix[count] = 0;
+            if (prefix[0] == '<' && (strstr(prefix, "Quota exceeded") ||
+                strstr(prefix, "Too many users have viewed or downloaded"))) {
+                sceIoRemove(path);
+                snprintf(err, sizeof(err), "Google Drive: download quota exceeded.");
+                return NET_QUOTA;
+            }
+        }
     }
     if (pr) pr->done = pr->total > 0 ? pr->total : pr->done;
     return NET_OK;

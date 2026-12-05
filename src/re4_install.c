@@ -61,19 +61,59 @@ static int hash_file(const char *path, long long bytes, const char *expected, Jo
     SHA256_Final(digest, &ctx);
     return n == 0 && total == bytes && hash_ok(digest, expected) ? 0 : -1;
 }
-static int verified_download(Job *j, State state, const char *url, long long bytes, const char *sha, char *err, size_t cap) {
+/* Switch servers on failure, preserving the expected archive SHA-256. */
+static int verified_download(Job *j, State state, const char *url, const char *mirror,
+                             long long bytes, const char *sha, const char *name,
+                             char *err, size_t cap) {
     if (strncmp(url, "https://", 8) || bytes <= 0 || strlen(sha) != 64)
         return error(err, cap, "Invalid RE4 package manifest.");
-    for (int attempt = 0; attempt < 3 && !j->pr.cancel; attempt++) {
-        sceIoRemove(ARCHIVE);
-        j->pr.done = 0; j->pr.total = bytes; j->pr.speed = 0;
-        state(j, J_DOWNLOAD);
-        if (net_download(url, ARCHIVE, &j->pr) == NET_OK &&
-            hash_file(ARCHIVE, bytes, sha, j) == 0) return 0;
-        ws_log("RE4: download/hash failure, attempt %d/3", attempt + 1);
+    int has_mirror = mirror && !strncmp(mirror, "https://www.mediafire.com/file/", 31);
+    int saw_quota = 0;
+    char last[96] = "Download or SHA-256 verification failed.";
+    for (int round = 0; round < 3 && !j->pr.cancel; round++) {
+        for (int source = 0; source <= has_mirror && !j->pr.cancel; source++) {
+            if (source == 0 && saw_quota && has_mirror) continue;
+            const char *candidate = source ? mirror : url;
+            char resolved[640];
+            if (source) {
+                state(j, J_RESOLVE);
+                if (net_resolve_mediafire(candidate, resolved, sizeof(resolved)) < 0) {
+                    snprintf(last, sizeof(last), "MediaFire link unavailable.");
+                    ws_log("RE4: %s MediaFire resolution failed", name);
+                    continue;
+                }
+                candidate = resolved;
+            }
+            if (j->pr.cancel) return error(err, cap, "Cancelado.");
+            sceIoRemove(ARCHIVE);
+            j->pr.done = 0; j->pr.total = bytes; j->pr.speed = 0;
+            state(j, J_DOWNLOAD);
+            int r = net_download(candidate, ARCHIVE, &j->pr);
+            if (r == NET_OK && hash_file(ARCHIVE, bytes, sha, j) == 0) {
+                ws_log("RE4: %s verified (%s)", name, source ? "MediaFire" : "primary");
+                return 0;
+            }
+            if (r == NET_QUOTA) {
+                saw_quota = 1;
+                snprintf(last, sizeof(last), "Google Drive quota exceeded.");
+            } else if (r != NET_OK) {
+                snprintf(last, sizeof(last), "%s", net_error());
+            } else {
+                snprintf(last, sizeof(last), "Size/SHA-256 mismatch.");
+            }
+            ws_log("RE4: %s source %d attempt %d failed: %s", name, source, round + 1, last);
+            sceIoRemove(ARCHIVE);
+            if (r == NET_CANCELED || j->pr.cancel)
+                return error(err, cap, "Cancelado.");
+            if (r == NET_DISK) return error(err, cap, last);
+            if (r == NET_QUOTA && !has_mirror) return error(err, cap, last);
+        }
     }
     sceIoRemove(ARCHIVE);
-    return error(err, cap, j->pr.cancel ? "Cancelado." : "RE4 package failed verification. Retry or use the full data fallback.");
+    if (j->pr.cancel) return error(err, cap, "Cancelado.");
+    snprintf(err, cap, "%s: %s%s", name, saw_quota ? "Drive quota. " : "",
+             has_mirror ? "Mirrors unavailable; retry." : last);
+    return -1;
 }
 static int parent(const char *path) {
     char dir[512];
@@ -227,8 +267,8 @@ static int install_parts(Job *j, State state, char *err, size_t cap) {
     for (int i = 0; i < n; i++) {
         const JsonValue *part = json_array_get(parts, i);
         snprintf(j->msg, sizeof(j->msg), "RE4 data part %d/%d", i + 1, n);
-        if (verified_download(j, state, str(part, "direct_url"), num(part, "bytes"),
-                              str(part, "sha256"), err, cap) < 0) goto done;
+        if (verified_download(j, state, str(part, "direct_url"), str(part, "mediafire_url"),
+                              num(part, "bytes"), str(part, "sha256"), str(part, "filename"), err, cap) < 0) goto done;
         state(j, J_EXTRACT);
         if (append_part(j, part, i + 1, fd, &whole) < 0) {
             error(err, cap, "RE4 data part CRC/SHA-256 or write failed. Use full fallback if retry fails.");
@@ -244,8 +284,8 @@ static int install_parts(Job *j, State state, char *err, size_t cap) {
         error(err, cap, "Reconstructed data.pak failed verification."); goto done;
     }
     snprintf(j->msg, sizeof(j->msg), "RE4 extra data");
-    if (verified_download(j, state, str(extras, "direct_url"), num(extras, "bytes"),
-                          str(extras, "sha256"), err, cap) < 0) goto done;
+    if (verified_download(j, state, str(extras, "direct_url"), str(extras, "mediafire_url"),
+                          num(extras, "bytes"), str(extras, "sha256"), str(extras, "filename"), err, cap) < 0) goto done;
     state(j, J_EXTRACT);
     if (inst_extract(ARCHIVE, STAGE, NULL, 0, &j->pr) < 0) {
         error(err, cap, inst_error()); goto done;
@@ -274,7 +314,7 @@ static int install_texture(Job *j, State state, char *err, size_t cap) {
     const char *names[] = {"re4gc/HD/hd.pak", "re4gc/HD/hd.pak.sum", "re4gc/HD/manifest.tsv", "re4gc/HD/LEIA-ME.txt"};
     for (int i = 0; i < 4; i++) snprintf(files[i].rel, sizeof(files[i].rel), "%s", names[i]);
     if (j->re4_mode == 3) return commit_files(j, state, files, 3, 1, err, cap);
-    if (verified_download(j, state, j->url, j->size_hint, j->re4_hash, err, cap) < 0) return -1;
+    if (verified_download(j, state, j->url, j->nmirrors ? j->mirrors[0] : "", j->size_hint, j->re4_hash, j->file, err, cap) < 0) return -1;
     state(j, J_EXTRACT);
     if (inst_extract(ARCHIVE, STAGE, NULL, 0, &j->pr) < 0) return error(err, cap, inst_error());
     return commit_files(j, state, files, 4, 0, err, cap);

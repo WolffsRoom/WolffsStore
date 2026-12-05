@@ -179,32 +179,6 @@ static int check_space(Job *j, double factor) {
     return 0;
 }
 
-/* Resolve o botão do MediaFire sem depender de links temporários. */
-static int resolve_mediafire(const char *page_url, char *out, size_t cap) {
-    int size = 0;
-    /* The public MediaFire HTML can stall indefinitely on Vita TLS/CDN.
-     * Give up after 15s so another mirror can be attempted. */
-    char *html = net_fetch_timeout(page_url, &size, 15L);
-    if (!html) return -1;
-    char *btn = strstr(html, "id=\"downloadButton\"");
-    char *href = NULL, *scan = html;
-    while (btn && (scan = strstr(scan, "href=\"")) && scan < btn) {
-        href = scan + 6;
-        scan += 6;
-    }
-    int result = -1;
-    if (href && !strncmp(href, "https://download", 16)) {
-        const char *end = strchr(href, '"');
-        if (end && end > href && (size_t)(end - href) < cap) {
-            memcpy(out, href, (size_t)(end - href));
-            out[end - href] = 0;
-            if (strstr(out, ".mediafire.com/")) result = 0;
-        }
-    }
-    free(html);
-    return result;
-}
-
 static int download(Job *j, const char *dst) {
     set_state(j, J_RESOLVE);
     char part[300];
@@ -226,7 +200,7 @@ static int download(Job *j, const char *dst) {
         }
         if (strstr(candidate, "mediafire.com/file/")) {
             set_state(j, J_RESOLVE);
-            if (resolve_mediafire(candidate, resolved, sizeof(resolved)) < 0) {
+            if (net_resolve_mediafire(candidate, resolved, sizeof(resolved)) < 0) {
                 ws_log("download: MediaFire não forneceu URL direta");
                 snprintf(error, sizeof(error), "Não foi possível resolver o link MediaFire.");
                 continue;
