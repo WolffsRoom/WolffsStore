@@ -9,42 +9,66 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  # Same immutable softfp toolchain as the validated local build (GCC 10.3).
+  VITA_IMAGE: atamanenko/vitasdk-softfp@sha256:16c2bd8452aaa58d4c423febc73fcc273e41bbc6282a7c0de495d962903f34e7
 
 jobs:
   vpk:
     runs-on: ubuntu-latest
-    container: vitasdk/vitasdk:latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Bibliotecas (vita2d e dependências)
+      - uses: actions/checkout@v5
+      - name: Compilar VPK (VitaSDK softfp)
         run: |
-          if [ ! -f "$VITASDK/arm-vita-eabi/lib/libvita2d.a" ]; then
-            vdpm install vita2d libpng libjpeg-turbo freetype bzip2 zlib || vdpm vita2d libpng libjpeg-turbo freetype bzip2 zlib
-          fi
-      - name: ZIP AES - garantir libzip no VitaSDK
+          docker run --rm -v "$PWD:/project" -w /project "$VITA_IMAGE" sh -lc '
+            set -e
+            arm-vita-eabi-gcc --version
+            cmake -S . -B build-vita -DCMAKE_BUILD_TYPE=Release
+            cmake --build build-vita -j2
+            test -s artifacts/current/WolffsStore.vpk
+          '
+      - name: Validar VPK
         run: |
-          if [ ! -f "$VITASDK/arm-vita-eabi/lib/libzip.a" ]; then
-            vdpm install libzip || vdpm libzip
-          fi
-          test -f "$VITASDK/arm-vita-eabi/lib/libzip.a"
-      - name: Compilar
-        run: |
-          cmake -S . -B build-vita -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-vita -j2
-          ls -la artifacts/current
-      - name: Conferir nome fixo do VPK
-        run: test -f artifacts/current/WolffsStore.vpk
-      - uses: actions/upload-artifact@v4
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("artifacts/current/WolffsStore.vpk") as z:
+              assert z.testzip() is None
+              assert b"WFFS00042" in z.read("sce_sys/param.sfo")
+              assert "eboot.bin" in z.namelist()
+              assert "updater_v2/eboot.bin" in z.namelist()
+          PY
+      - uses: actions/upload-artifact@v6
         with:
           name: WolffsStore-vpk
           path: artifacts/current/WolffsStore.vpk
-      - name: Publicar release (tags v*)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: vpk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
         with:
-          name: Wolff's Store ${{ github.ref_name }}
-          files: artifacts/current/WolffsStore.vpk
-          body: |
-            Wolff's Store ${{ github.ref_name }} — o site Wolff's Room no PS Vita.
-            Instale o VPK com o VitaShell. Não há dados extras para ux0:data.
+          name: WolffsStore-vpk
+          path: artifacts/current
+      - name: Publicar sem sobrescrever releases existentes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          vpk="artifacts/current/WolffsStore.vpk"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets > release.json; then
+            if python3 -c 'import json,sys; sys.exit(not any(a["name"] == "WolffsStore.vpk" for a in json.load(open("release.json"))["assets"]))'; then
+              echo "Existing published VPK preserved."
+            else
+              gh release upload "$tag" "$vpk" --repo "$GITHUB_REPOSITORY"
+            fi
+          else
+            gh release create "$tag" "$vpk" --verify-tag --repo "$GITHUB_REPOSITORY" --title "Wolff's Store $tag" --generate-notes
+          fi

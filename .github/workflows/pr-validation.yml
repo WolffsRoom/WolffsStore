@@ -8,7 +8,7 @@ jobs:
   host-tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Python source regression tests
         run: python3 -m unittest discover -s tests -p 'test_*.py' -q
       - name: Functional test of taiHEN installation and rollback
