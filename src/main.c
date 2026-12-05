@@ -12,6 +12,7 @@
 #include <vita2d.h>
 
 #include <math.h>
+#include <openssl/sha.h>
 #include <stdio.h>
 #include <ctype.h>
 #include <stdlib.h>
@@ -30,9 +31,10 @@
 #include "polls.h"
 #include "vpk_version.h"
 #include "sync.h"
+#include "re4_texture_signature.h"
 
 #ifndef WS_VERSION
-#define WS_VERSION "1.1.7"
+#define WS_VERSION "1.1.8"
 #endif
 
 /* ================================================================ textos */
@@ -473,12 +475,55 @@ typedef struct {
     char tid[16]; /* VPK instalado: TitleID para o botão Abrir */
 } DlStatus;
 
+/* Identify the active pack on disk, even if installed outside the Store or
+ * registered against an older catalog index. Never hash hundreds of MB on UI. */
+static int re4_download_texture_level(const Post *p, const Download *d) {
+    if (d->type != DL_DATA || strcmp(p->slug, "resident-evil-4-livearea-manual"))
+        return -1;
+    return re4_texture_level(d->file);
+}
+
+static long long re4_regular_size(const char *path) {
+    SceIoStat st;
+    memset(&st, 0, sizeof(st));
+    if (sceIoGetstat(path, &st) < 0 || !SCE_S_ISREG(st.st_mode)) return -1;
+    return st.st_size;
+}
+
+static int re4_texture_installed(int level) {
+    const char *pak = "ux0:data/re4gc/HD/hd.pak";
+    const char *sum = "ux0:data/re4gc/HD/hd.pak.sum";
+    const char *manifest = "ux0:data/re4gc/HD/manifest.tsv";
+    /* An interrupted transaction must not advertise a partly installed pack. */
+    if (fs_exists(WS_DL "/re4-backup")) return 0;
+    if (level == 0)
+        return re4_original_active(re4_regular_size("ux0:data/re4gc/data.pak") > 0,
+                                  fs_exists(pak), fs_exists(sum), fs_exists(manifest));
+    long long ps = re4_regular_size(pak), ss = re4_regular_size(sum), ms = re4_regular_size(manifest);
+    if (!re4_texture_size_match(level, ps, ss, ms)) return 0;
+    int size = 0;
+    char *contents = fs_read(sum, &size);
+    if (!contents || size != ss) { free(contents); return 0; }
+    unsigned char digest[SHA256_DIGEST_LENGTH];
+    char hex[65];
+    SHA256((const unsigned char *)contents, (size_t)size, digest);
+    free(contents);
+    for (int i = 0; i < SHA256_DIGEST_LENGTH; i++)
+        snprintf(hex + i * 2, 3, "%02x", digest[i]);
+    return re4_texture_matches(level, ps, ss, ms, hex);
+}
+
 /* Estado de um download: o registro do que o app instalou (installed.txt) + o que existe no cartão.
  * Instalado por fora do app (VPK com o mesmo TitleID) também conta. */
 static void dl_status(const Post *p, int idx, DlStatus *s) {
     const Download *d = &p->dls[idx];
     RegEntry *r = reg_find(p->slug, idx);
     memset(s, 0, sizeof(*s));
+    int texture_level = re4_download_texture_level(p, d);
+    if (texture_level >= 0) {
+        s->installed = re4_texture_installed(texture_level);
+        return; /* Never infer an active texture pack from installed.txt. */
+    }
     if (d->type == DL_VPK) {
         char tid[16] = "";
         if (r && !strncmp(r->path, "ux0:app/", 8) && r->path[8]) snprintf(tid, sizeof(tid), "%s", r->path + 8);
@@ -1732,6 +1777,7 @@ static void build_post(int pi) {
             Download *d = &p->dls[i];
             DlStatus st;
             dl_status(p, i, &st);
+            int texture_level = re4_download_texture_level(p, d);
             if (i) {
                 rect(rx + in, yy, iw, 4, C_LINE);
                 yy += 4 + 14;
@@ -1745,6 +1791,8 @@ static void build_post(int pi) {
                 /* Instalado v1.3 · Atualizado  /  Instalado v1.3 · Nova versão: v1.4 */
                 char iv[128];
                 if (st.inst_ver[0]) snprintf(iv, sizeof(iv), "%s%s", TXT(S_INSTALLED_V), st.inst_ver);
+                else if (texture_level >= 0)
+                    snprintf(iv, sizeof(iv), "%s", lang == LANG_PT ? "Instalado / Ativo" : "Installed / Active");
                 else snprintf(iv, sizeof(iv), "%s", TXT(S_ST_INSTALLED));
                 if (st.update) snprintf(iv + strlen(iv), sizeof(iv) - strlen(iv), " \xb7 %s%s", TXT(S_ST_NEWVER), d->version);
                 else if (st.inst_ver[0] && d->version[0]) snprintf(iv + strlen(iv), sizeof(iv) - strlen(iv), " \xb7 %s", TXT(S_ST_UPTODATE));
@@ -1757,13 +1805,18 @@ static void build_post(int pi) {
                               ? (st.installed ? TXT(S_DL_REINSTALL) : TXT(S_DL_INSTALL))
                               : d->type == DL_TRANS || d->type == DL_APP_FILES
                               ? (st.installed ? TXT(S_DL_TRANS_RE) : TXT(S_DL_TRANS))
-                              : d->type == DL_DATA ? (d->re4_mode == 3 ? (lang == LANG_PT ? "Restaurar originais" : "Restore original") : d->re4_mode == 2 ? (lang == LANG_PT ? "Instalar texturas" : "Install textures") : TXT(S_DL_DATA))
+                              : d->type == DL_DATA ? (texture_level == 0 ? (lang == LANG_PT ? "Restaurar originais" : "Restore original")
+                                  : texture_level > 0 ? (st.installed ? (lang == LANG_PT ? "Reinstalar texturas" : "Reinstall textures")
+                                      : (lang == LANG_PT ? "Instalar texturas" : "Install textures"))
+                                  : TXT(S_DL_DATA))
                                                     : TXT(S_DL_GET);
             if (st.installed && st.tid[0]) { /* baixado e instalado: Abrir primeiro */
                 int ob = button(TXT(S_OPEN_APP), rx + in, yy, iw, !st.update, A_LAUNCH, i, NULL, -1);
                 if (ob >= 0) yy += items[ob].h + 12;
             }
-            int it = button(label, rx + in, yy, iw, !(st.installed && st.tid[0]) || st.update, A_DL, i, NULL, -1);
+            int it = -1;
+            if (!(texture_level == 0 && st.installed))
+                it = button(label, rx + in, yy, iw, !(st.installed && (st.tid[0] || texture_level > 0)) || st.update, A_DL, i, NULL, -1);
             if (it >= 0) {
                 Op *o = op(OP_DLJOB, items[it].x, items[it].y, items[it].w, items[it].h);
                 o->scale = i;
@@ -4639,13 +4692,13 @@ static void draw_update_notes(void) {
     vita2d_draw_rectangle(x + 32, y + 111, w - 64, 4, col_alpha(C_LINE, p));
     /* Concise, user-visible update notes MUST change with every release. */
     static const char *pt[] = {
-        "Downloads: tipo de arquivo abaixo do projeto.",
-        "Identificação de VPK, dados e mods/complementos.",
-        "Nível de textura do RE4 exibido na fila."};
+        "RE4: reconhecimento das texturas instaladas.",
+        "Somente o pacote ativo aparece como instalado.",
+        "Detecção de texturas instaladas manualmente."};
     static const char *en[] = {
-        "Downloads: file type below the project name.",
-        "VPK, data and mods/add-ons are now identified.",
-        "RE4 texture level shown in the queue."};
+        "RE4: installed texture detection fixed.",
+        "Only the active texture pack is marked installed.",
+        "Manually installed textures are recognized."};
     for (int i = 0; i < 3; i++) {
         utf8_to_latin1(lang == LANG_PT ? pt[i] : en[i], details[i], sizeof(details[i]));
         body_draw(details[i], x + 40, y + 138 + i * 52, col_alpha(C_WHITE, p));
