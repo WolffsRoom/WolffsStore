@@ -32,7 +32,7 @@
 #include "sync.h"
 
 #ifndef WS_VERSION
-#define WS_VERSION "1.1.4"
+#define WS_VERSION "1.1.6"
 #endif
 
 /* ================================================================ textos */
@@ -4602,7 +4602,7 @@ static void draw_update_notes(void) {
     halo_draw(x - 16, y - 16, w + 32, h + 32, 1, p);
     vita2d_draw_rectangle(x, y, w, h, col_alpha(C_PANEL, p));
     frame_rect(x, y, w, h, 4, col_alpha(C_WHITE, p));
-    char headline[100], line[220], details[3][220];
+    char headline[100], line[220], details[4][220];
     utf8_to_latin1(lang == LANG_PT ? "NOTAS DA ATUALIZAÇÃO" : "UPDATE NOTES",
                    headline, sizeof(headline));
     title_draw(headline, x + (w - title_width(headline, 2)) / 2,
@@ -4612,16 +4612,18 @@ static void draw_update_notes(void) {
     vita2d_draw_rectangle(x + 32, y + 111, w - 64, 4, col_alpha(C_LINE, p));
     /* Concise, user-visible update notes MUST change with every release. */
     static const char *pt[] = {
-        "Novidades sem repetir o destaque principal.",
-        "Novos títulos nas seções da Home.",
-        "Texto do YouTube on Vita atualizado."};
+        "RE4: dados em 7 partes com SHA-256.",
+        "Novas tentativas e download completo alternativo.",
+        "Texturas HD: Basic, Medium, High e Complete.",
+        "Opção para restaurar as texturas originais."};
     static const char *en[] = {
-        "Recent updates no longer repeat the featured post.",
-        "Updated headings on the Home screen.",
-        "YouTube on Vita description refreshed."};
-    for (int i = 0; i < 3; i++) {
+        "RE4: 7-part data download with SHA-256.",
+        "Part retries and full download fallback.",
+        "HD textures: Basic, Medium, High and Complete.",
+        "Option to restore the original textures."};
+    for (int i = 0; i < 4; i++) {
         utf8_to_latin1(lang == LANG_PT ? pt[i] : en[i], details[i], sizeof(details[i]));
-        body_draw(details[i], x + 40, y + 138 + i * 52, col_alpha(C_WHITE, p));
+        body_draw(details[i], x + 40, y + 138 + i * 44, col_alpha(C_WHITE, p));
     }
     vita2d_draw_rectangle(x + 32, y + 324, w - 64, 4, col_alpha(C_LINE, p));
     const char *close = lang == LANG_PT ? "X  FECHAR" : "X  CLOSE";
