@@ -32,7 +32,7 @@
 #include "sync.h"
 
 #ifndef WS_VERSION
-#define WS_VERSION "1.1.6"
+#define WS_VERSION "1.1.7"
 #endif
 
 /* ================================================================ textos */
@@ -1970,6 +1970,28 @@ static const char *job_state_text(const Job *j) {
     }
 }
 
+/* Use the queued job snapshot, not the mutable catalog: textures also use JK_DATA. */
+static const char *job_file_label(const Job *j) {
+    if (j->kind == JK_VPK || j->kind == JK_SELF)
+        return lang == LANG_PT ? "Arquivo: VPK" : "File: VPK";
+    if (j->kind == JK_DATA && j->re4_mode != 2 && j->re4_mode != 3 &&
+        !(strcmp(j->slug, "resident-evil-4-livearea-manual") == 0 &&
+          strncmp(j->file, "Textures-", 9) == 0))
+        return lang == LANG_PT ? "Arquivo: Dados" : "File: Data";
+    return lang == LANG_PT ? "Arquivo: Mods/Complemento" : "File: Mods/Add-on";
+}
+
+static const char *job_texture_level(const Job *j) {
+    if (strcmp(j->slug, "resident-evil-4-livearea-manual") != 0 || j->kind != JK_DATA)
+        return "";
+    if (j->re4_mode == 3 || !strcmp(j->file, "Textures-0-None.zip")) return "None";
+    if (!strcmp(j->file, "Textures-1-Basic.zip")) return "Basic";
+    if (!strcmp(j->file, "Textures-2-Medium.zip")) return "Medium";
+    if (!strcmp(j->file, "Textures-3-High.zip")) return "High";
+    if (!strcmp(j->file, "Textures-4-Complete.zip")) return "Complete";
+    return "";
+}
+
 static void build_dls(void) {
     layout_begin();
     float y = page_bar(header() + 24, A_BACK, TXT(S_DOWNLOADS), NULL) + 32;
@@ -1998,19 +2020,24 @@ static void build_dls(void) {
     for (int i = n - 1; i >= 0; i--) { /* mais recente primeiro */
         Job *j = jobs_get(i);
         if (!j) continue;
-        float rh = 112;
-        int first = nops;
-        rect(24, y, 912, rh, C_PANEL);
-        frame(24, y, 912, rh, C_BORDER, C_BORDER, -1);
         char t[128];
         snprintf(t, sizeof(t), "%s%s%s", j->name, j->version[0] ? " v" : "", j->version);
         char *lines[2];
         static char buf[256];
-        int nl = wrap_title(t, 2, 560, lines, 1, buf, sizeof(buf));
-        if (nl) title(keep(lines[0]), 48, y + 22, 2, C_WHITE, 0);
-        Op *o = op(OP_JOBROW, 48, y + 54, 560, 40);
+        int nl = wrap_title(t, 2, 560, lines, 2, buf, sizeof(buf));
+        float extra = nl > 1 ? 24 : 0;
+        float rh = 140 + extra;
+        int first = nops;
+        rect(24, y, 912, rh, C_PANEL);
+        frame(24, y, 912, rh, C_BORDER, C_BORDER, -1);
+        for (int k = 0; k < nl; k++) title(keep(lines[k]), 48, y + 18 + k * 24, 2, C_WHITE, 0);
+        char label[96];
+        const char *level = job_texture_level(j);
+        snprintf(label, sizeof(label), "%s%s%s", job_file_label(j), level[0] ? " - " : "", level);
+        body(keep(label), 48, y + 44 + extra, C_MUTED);
+        Op *o = op(OP_JOBROW, 48, y + 76 + extra, 560, 40);
         o->scale = j->id;
-        if (j->state < J_DONE) button(TXT(S_CANCEL), 936 - 24 - 220, y + 32, 220, 0, A_CANCEL, j->id, NULL, -1);
+        if (j->state < J_DONE) button(TXT(S_CANCEL), 936 - 24 - 220, y + 46 + extra * .5f, 220, 0, A_CANCEL, j->id, NULL, -1);
         pop_range(first, view_t0 + .08 + (n - 1 - i) * .05);
         y += rh + 20;
     }
@@ -4602,7 +4629,7 @@ static void draw_update_notes(void) {
     halo_draw(x - 16, y - 16, w + 32, h + 32, 1, p);
     vita2d_draw_rectangle(x, y, w, h, col_alpha(C_PANEL, p));
     frame_rect(x, y, w, h, 4, col_alpha(C_WHITE, p));
-    char headline[100], line[220], details[4][220];
+    char headline[100], line[220], details[3][220];
     utf8_to_latin1(lang == LANG_PT ? "NOTAS DA ATUALIZAÇÃO" : "UPDATE NOTES",
                    headline, sizeof(headline));
     title_draw(headline, x + (w - title_width(headline, 2)) / 2,
@@ -4612,18 +4639,16 @@ static void draw_update_notes(void) {
     vita2d_draw_rectangle(x + 32, y + 111, w - 64, 4, col_alpha(C_LINE, p));
     /* Concise, user-visible update notes MUST change with every release. */
     static const char *pt[] = {
-        "RE4: dados em 7 partes com SHA-256.",
-        "Novas tentativas e download completo alternativo.",
-        "Texturas HD: Basic, Medium, High e Complete.",
-        "Opção para restaurar as texturas originais."};
+        "Downloads: tipo de arquivo abaixo do projeto.",
+        "Identificação de VPK, dados e mods/complementos.",
+        "Nível de textura do RE4 exibido na fila."};
     static const char *en[] = {
-        "RE4: 7-part data download with SHA-256.",
-        "Part retries and full download fallback.",
-        "HD textures: Basic, Medium, High and Complete.",
-        "Option to restore the original textures."};
-    for (int i = 0; i < 4; i++) {
+        "Downloads: file type below the project name.",
+        "VPK, data and mods/add-ons are now identified.",
+        "RE4 texture level shown in the queue."};
+    for (int i = 0; i < 3; i++) {
         utf8_to_latin1(lang == LANG_PT ? pt[i] : en[i], details[i], sizeof(details[i]));
-        body_draw(details[i], x + 40, y + 138 + i * 44, col_alpha(C_WHITE, p));
+        body_draw(details[i], x + 40, y + 138 + i * 52, col_alpha(C_WHITE, p));
     }
     vita2d_draw_rectangle(x + 32, y + 324, w - 64, 4, col_alpha(C_LINE, p));
     const char *close = lang == LANG_PT ? "X  FECHAR" : "X  CLOSE";
