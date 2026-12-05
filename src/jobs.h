@@ -17,6 +17,8 @@ typedef struct {
     char name[96], url[512], file[128], version[24];
     char mirrors[MAX_MIRRORS][512]; int nmirrors;
     char password[64];
+    int re4_mode;
+    char re4_hash[65];
     int confirm_replace;   /* explicit user approval required to back up an existing rePatch */
     char slug[48];
     int dl;                 /* índice do download no post */

@@ -2,6 +2,7 @@
 #include "fsutil.h"
 #include "install.h"
 #include "touch_plugin.h"
+#include "re4_install.h"
 
 #include <psp2/io/fcntl.h>
 #include <psp2/io/dirent.h>
@@ -130,6 +131,8 @@ int jobs_add(const Post *p, int dl, const char *title, int confirm_replace) {
     j->dl = dl;
     for (int i = 0; i < d->ntids; i++) snprintf(j->tids[i], 10, "%s", d->tids[i]);
     j->ntids = d->ntids;
+    j->re4_mode = d->re4_mode;
+    snprintf(j->re4_hash, sizeof(j->re4_hash), "%s", d->re4_hash);
     j->size_hint = d->size;
     j->pr.total = d->size;
     set_state(j, J_QUEUED);
@@ -589,6 +592,14 @@ static void run(Job *j) {
         return;
     }
     case JK_DATA: { /* dados do jogo: zip extraído em ux0:data/ */
+        if (j->re4_mode) {
+            if (j->re4_mode != 3 && !check_space(j, j->re4_mode == 1 ? 1.65 : 3.0)) return;
+            char err[192] = "";
+            if (re4_install(j, set_state, err, sizeof(err)) != 0) { fail(j, err[0] ? err : "RE4 installation failed."); return; }
+            snprintf(j->msg, sizeof(j->msg), "ux0:data/re4gc/");
+            set_state(j, J_DONE);
+            return;
+        }
         if (!check_space(j, 3.0)) return;
         snprintf(path, sizeof(path), WS_DL "/dados.zip");
         if (download(j, path) < 0) return;

@@ -1757,7 +1757,7 @@ static void build_post(int pi) {
                               ? (st.installed ? TXT(S_DL_REINSTALL) : TXT(S_DL_INSTALL))
                               : d->type == DL_TRANS || d->type == DL_APP_FILES
                               ? (st.installed ? TXT(S_DL_TRANS_RE) : TXT(S_DL_TRANS))
-                              : d->type == DL_DATA ? TXT(S_DL_DATA)
+                              : d->type == DL_DATA ? (d->re4_mode == 3 ? (lang == LANG_PT ? "Restaurar originais" : "Restore original") : d->re4_mode == 2 ? (lang == LANG_PT ? "Instalar texturas" : "Install textures") : TXT(S_DL_DATA))
                                                     : TXT(S_DL_GET);
             if (st.installed && st.tid[0]) { /* baixado e instalado: Abrir primeiro */
                 int ob = button(TXT(S_OPEN_APP), rx + in, yy, iw, !st.update, A_LAUNCH, i, NULL, -1);

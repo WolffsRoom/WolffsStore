@@ -39,6 +39,8 @@ typedef struct {
     char *password;  /* optional password for encrypted ZIP translation */
     long long size;
     int needs_data;
+    int re4_mode; /* 1 multipart, 2 HD pack, 3 restore original */
+    char re4_hash[65];
     char tids[8][10];
     int ntids;
 } Download;

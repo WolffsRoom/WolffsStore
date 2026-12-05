@@ -198,6 +198,10 @@ int store_parse(const char *text, Post *out, int max, AppRelease *app) {
             }
             x->size = (long long)json_number(json_object_get(d, "tamanho"), 0);
             x->needs_data = json_bool(json_object_get(d, "precisa_dados"), 0);
+            if (x->type == DL_DATA && !strcmp(p->slug, "resident-evil-4-livearea-manual")) {
+                x->re4_mode = (int)json_number(json_object_get(d, "re4_mode"), 0);
+                snprintf(x->re4_hash, sizeof(x->re4_hash), "%s", json_string(json_object_get(d, "re4_sha256"), ""));
+            }
             const JsonValue *t = json_object_get(d, "titleids");
             for (int j = 0; j < json_array_count(t) && x->ntids < 8; j++)
                 snprintf(x->tids[x->ntids++], 10, "%s", json_string(json_array_get(t, j), ""));
