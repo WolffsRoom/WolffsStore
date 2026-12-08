@@ -8,8 +8,8 @@ class UpdateNotesTests(unittest.TestCase):
         modal = code.split('static void draw_update_notes(void) {',1)[1].split('/* ================================================================ main */',1)[0]
         self.assertIn('details[3][220]', modal)
         self.assertIn('i < 3', modal)
-        self.assertIn('RE4: espelhos MediaFire', modal)
-        self.assertIn('RE4: MediaFire mirrors', modal)
+        self.assertIn('RE4: MediaFire como servidor prioritario', modal)
+        self.assertIn('RE4: MediaFire as the primary server', modal)
         self.assertIn('Troca de servidor', modal)
         self.assertIn('Automatic fallback', modal)
         self.assertNotIn('RE4: 7-part data download', modal)

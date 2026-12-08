@@ -206,7 +206,6 @@ static int download(Job *j, const char *dst) {
                 continue;
             }
         }
-        snprintf(j->url, sizeof(j->url), "%s", resolved);
         ws_log("download: attempting mirror %d/%d [%s]", attempt + 1,
                j->nmirrors + 1, strstr(candidate, "drive.usercontent.google.com")
                ? "Google Drive" : strstr(candidate, "mediafire.com") ? "MediaFire" : "external");

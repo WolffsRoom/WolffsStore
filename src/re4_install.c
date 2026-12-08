@@ -69,9 +69,10 @@ static int verified_download(Job *j, State state, const char *url, const char *m
         return error(err, cap, "Invalid RE4 package manifest.");
     int has_mirror = mirror && !strncmp(mirror, "https://www.mediafire.com/file/", 31);
     int saw_quota = 0;
-    char last[96] = "Download or SHA-256 verification failed.";
+    char last[160] = "Download or SHA-256 verification failed.";
     for (int round = 0; round < 3 && !j->pr.cancel; round++) {
-        for (int source = 0; source <= has_mirror && !j->pr.cancel; source++) {
+        for (int attempt = 0; attempt <= has_mirror && !j->pr.cancel; attempt++) {
+            int source = has_mirror ? 1 - attempt : 0;
             if (source == 0 && saw_quota && has_mirror) continue;
             const char *candidate = source ? mirror : url;
             char resolved[640];
@@ -112,7 +113,7 @@ static int verified_download(Job *j, State state, const char *url, const char *m
     sceIoRemove(ARCHIVE);
     if (j->pr.cancel) return error(err, cap, "Cancelado.");
     snprintf(err, cap, "%s: %s%s", name, saw_quota ? "Drive quota. " : "",
-             has_mirror ? "Mirrors unavailable; retry." : last);
+             last);
     return -1;
 }
 static int parent(const char *path) {
