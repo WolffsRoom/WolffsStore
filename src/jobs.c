@@ -201,6 +201,7 @@ int jobs_add_beta_mode(const char*slug,int asset_index,int background){
      for(int i=0;i<g_nposts;i++)if(!strcmp(g_posts[i].slug,p.slug)){
       const Post*post=&g_posts[i];char icon[256];
       if(post->download_icon_url){store_cache_path(post->download_icon_url,icon,sizeof(icon));if(fs_exists(icon))snprintf(j->notification_icon,sizeof(j->notification_icon),"%s",icon);}
+      if(!strcmp(j->notification_icon,"app0:sce_sys/icon0.png")){snprintf(icon,sizeof(icon),"app0:data/download-icons/%s.png",post->slug);if(fs_exists(icon))snprintf(j->notification_icon,sizeof(j->notification_icon),"%s",icon);}
       if(!strcmp(j->notification_icon,"app0:sce_sys/icon0.png")&&lp_data_icon_title_valid(post->notification_titleid)){
        snprintf(icon,sizeof(icon),"ux0:app/%s/sce_sys/icon0.png",post->notification_titleid);if(fs_exists(icon))snprintf(j->notification_icon,sizeof(j->notification_icon),"%s",icon);
       }break;
