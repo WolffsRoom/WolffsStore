@@ -44,6 +44,12 @@ jobs:
           test -s _site/index.html
           test -s _site/style.css
           test -s _site/WolffsRoom/WolffsStore/index.html
+          test -s _site/WolffsRoom/Cobaltium/index.html
+          test -s _site/WolffsRoom/Cobaltium/releases/index.html
+          grep -qi 'Cobaltium' _site/WolffsRoom/Cobaltium/index.html
+          if grep -qi 'Repository temporarily unavailable in this snapshot' _site/WolffsRoom/Cobaltium/index.html; then
+            echo 'Cobaltium mirror generated only a placeholder'; exit 1
+          fi
           test -s _site/WolffsRoom/DeltaruneVita/index.html
           test -s _site/WolffsRoom/DeltaruneVita/releases/index.html
           test -s _site/WolffsRoom/FileManager/index.html
