@@ -107,30 +107,33 @@ static void music_step(int step) {
     }
 }
 
-/* Background OST modes: 0=Automatic, 1=Original (built-in synth),
- * 2=Morning Pixels, 3=Afternoon Arcade, 4=Night Shift.
- * PCM source: 24 kHz mono signed 16-bit, read in blocks from app0.
- * Resampling to the Vita's 48 kHz port uses 2x linear interpolation.
- * The original synthesized soundtrack is left untouched and selectable. */
+/* Background OST: legacy IDs remain stable for existing preferences.
+ * New standard Darkness is default; Automatic selects all four dayparts.
+ * PCM is 24 kHz mono s16le, linearly resampled to the Vita 48 kHz port.
+ * The original synthesized soundtrack remains unchanged and selectable. */
 #define OST_AUTO 0
 #define OST_ORIGINAL 1
 #define OST_MORNING 2
 #define OST_AFTERNOON 3
 #define OST_NIGHT 4
+#define OST_DARKNESS 5
+#define OST_DAWN 6
+#define OST_LAST OST_DAWN
 #define PCM_BLOCK 4096
 #define PCM_PRELOAD_MAX (4 * 1024 * 1024)
+#define PCM_PRELOAD_BUDGET (10 * 1024 * 1024)
 /* The Vita shares its storage bus with massive ZIP extraction. Reading
  * 8 KB from app0 every 170 ms can block the realtime audio thread when
- * the install worker is extracting files to ux0. Keep all three small
- * PCM files in main RAM (~5 MiB total) BEFORE starting the audio thread.
+ * the install worker is extracting files to ux0. Keep the five small
+ * PCM files in main RAM within a bounded 10 MiB budget BEFORE starting the audio thread.
  * Never perform filesystem reads from the BGM mixer if preloading succeeded. */
-static int16_t *ost_pcm[5];
-static unsigned ost_pcm_samples[5];
+static int16_t *ost_pcm[AUDIO_OST_COUNT];
+static unsigned ost_pcm_samples[AUDIO_OST_COUNT];
 static const int16_t *pcm_memory;
 static unsigned pcm_memory_samples, pcm_memory_pos;
 #define OST_FADE_SAMPLES (RATE / 6)
-static volatile int ost_mode = OST_AUTO;
-static volatile int ost_desired = OST_NIGHT;
+static volatile int ost_mode = OST_DARKNESS;
+static volatile int ost_desired = OST_DARKNESS;
 static volatile int ost_restart;
 static int ost_hour = -1;
 static int active_track = -1;       /* owns PCM state: audio thread only */
@@ -143,16 +146,18 @@ static int pcm_used, pcm_at;
 static int16_t pcm_a, pcm_b;
 static int pcm_half;
 static void ost_preload_pcm(void) {
-    static const char *paths[5] = {
+    static const char *paths[AUDIO_OST_COUNT] = {
         NULL, NULL, "app0:data/music/morning.pcm",
-        "app0:data/music/afternoon.pcm", "app0:data/music/night.pcm"
+        "app0:data/music/afternoon.pcm", "app0:data/music/night.pcm",
+        "app0:data/music/darkness.pcm", "app0:data/music/dawn.pcm"
     };
-    for (int track=OST_MORNING; track<=OST_NIGHT; track++) {
+    unsigned preloaded=0;
+    for (int track=OST_MORNING; track<=OST_LAST; track++) {
         SceUID fd=sceIoOpen(paths[track],SCE_O_RDONLY,0);
         if (fd<0) continue;
         SceOff bytes=sceIoLseek(fd,0,SCE_SEEK_END);
         sceIoLseek(fd,0,SCE_SEEK_SET);
-        if (bytes<=0 || bytes>PCM_PRELOAD_MAX || (bytes&1)) {
+        if (bytes<=0 || bytes>PCM_PRELOAD_MAX || bytes>PCM_PRELOAD_BUDGET-preloaded || (bytes&1)) {
             sceIoClose(fd);
             continue;
         }
@@ -167,6 +172,7 @@ static void ost_preload_pcm(void) {
         }
         sceIoClose(fd);
         if (offset!=(unsigned)bytes) { free(data); continue; }
+        preloaded+=(unsigned)bytes;
         ost_pcm[track]=data;
         ost_pcm_samples[track]=(unsigned)bytes/sizeof(int16_t);
     }
@@ -211,14 +217,15 @@ static void pcm_close(void) {
     pcm_a = pcm_b = 0;
 }
 static void switch_track(int next) {
-    static const char *paths[5] = {
+    static const char *paths[AUDIO_OST_COUNT] = {
         NULL, NULL, "app0:data/music/morning.pcm",
-        "app0:data/music/afternoon.pcm", "app0:data/music/night.pcm"};
+        "app0:data/music/afternoon.pcm", "app0:data/music/night.pcm",
+        "app0:data/music/darkness.pcm", "app0:data/music/dawn.pcm"};
     pcm_close();
     for (int i = 0; i < M_VOICES; i++) mvoices[i].state = 0;
     mpos = 0;
     active_track = next;
-    if (next >= OST_MORNING && next <= OST_NIGHT) {
+    if (next >= OST_MORNING && next <= OST_LAST) {
         if (ost_pcm[next] && ost_pcm_samples[next]) {
             pcm_memory = ost_pcm[next];
             pcm_memory_samples = ost_pcm_samples[next];
@@ -242,11 +249,12 @@ static void switch_track(int next) {
 }
 int audio_ost_mode(void) { return ost_mode; }
 void audio_set_ost_mode(int mode) {
-    if (mode < 0 || mode > OST_NIGHT) mode = OST_AUTO;
+    if (mode < 0 || mode > OST_LAST) mode = OST_DARKNESS;
     ost_mode = mode;
     int wanted = mode == OST_AUTO
         ? (ost_hour >= 6 && ost_hour < 12 ? OST_MORNING
-           : ost_hour >= 12 && ost_hour < 18 ? OST_AFTERNOON : OST_NIGHT)
+           : ost_hour >= 12 && ost_hour < 18 ? OST_AFTERNOON
+           : ost_hour >= 0 && ost_hour < 6 ? OST_DAWN : OST_NIGHT)
         : mode;
     ost_desired = wanted;
     __sync_synchronize();
@@ -349,7 +357,7 @@ static int audio_thread(SceSize args, void *argp) {
                     music_mix += osc(v) * .55f;
                     if (++v->t >= v->len) v->state = 0;
                 }
-                if (active_track >= OST_MORNING && active_track <= OST_NIGHT)
+                if (active_track >= OST_MORNING && active_track <= OST_LAST)
                     music_mix += pcm_value() * 2.1f;
                 mix += music_mix * ost_gain_step();
             }
@@ -389,9 +397,9 @@ void audio_start_music_after_first_frame(void) {
 
 void audio_init(void) {
     music_build();
-    ost_preload_pcm(); /* ~5 MB loaded once, not during unzip/write bursts */
+    ost_preload_pcm(); /* bounded preload, never during unzip/write bursts */
     audio_ost_refresh_clock();
-    audio_set_ost_mode(OST_AUTO);
+    audio_set_ost_mode(OST_DARKNESS);
     SceUID th = sceKernelCreateThread("ws_audio", audio_thread, 0x10000100 - 10, 0x4000, 0, 0, NULL);
     if (th >= 0) sceKernelStartThread(th, 0, NULL);
 }

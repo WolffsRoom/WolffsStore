@@ -27,21 +27,18 @@ Explore game ports, homebrew applications, utilities, plugins, translations, mod
 
 Content is maintained in the **[WolffsRoomSite](https://github.com/WolffsRoom/WolffsRoomSite)** repository. The Vita app synchronizes its catalog over the network and can fall back to cached or bundled data when offline.
 
-### Current update: v1.3.27
+### Current update: v1.3.29
 
-The beta improvements now update the main Store bubble (`WFFS00042`).
-**Background downloads are optional** in General; the normal Store download
-and installer remain available. Supported VPKs download through LiveArea and
-are installed from Store Downloads; supported ZIP data packages extract to
-their catalog destination. The VPK includes the shared LiveAreaPlus module.
-An active `vdb_daemon.suprx` triggers a conflict warning with backup and restart
-options. Beta-project access still requires the existing authentication.
+Updates the main Store bubble (`WFFS00042`) and preserves existing data.
+New Darkness default music, four daypart loops based on the Vita's local clock,
+and the unchanged Original soundtrack are available in Audio. Existing choices
+are retained. Beta headings are yellow and Report Issue is red.
 
-The main Store download test is fixed, and authorized beta VPKs can also use
-background downloads with project icons. Restart after updating for the new
-service capability.
+**Background downloads remain optional** in General. Authorized beta VPKs can
+use this route with project icons; a missing/unreadable icon no longer prevents
+queueing. The usual Store installer and beta authentication remain unchanged.
 
-See [release notes and limitations](docs/releases/v1.3.27.md).
+See [release notes and limitations](docs/releases/v1.3.29.md).
 
 ### Features
 

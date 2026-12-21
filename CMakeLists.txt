@@ -95,8 +95,8 @@ if(WS_MAIN_RELEASE)
   set(WS_TITLEID "WFFS00042")
   set(WS_UPDATER_TITLEID "WFFS00043")
   set(WS_DISPLAY_NAME "Wolff's Store")
-  set(WS_SFO_VERSION "01.57")
-  set(WS_FILE_VERSION "1.3.27")
+  set(WS_SFO_VERSION "01.59")
+  set(WS_FILE_VERSION "1.3.29")
   set(WS_VPK_NAME "WolffsStore.vpk")
   set(WS_ARTIFACTS_DIR "${CMAKE_SOURCE_DIR}/artifacts/current")
 endif()
@@ -275,7 +275,9 @@ file(GLOB_RECURSE ws_data RELATIVE ${CMAKE_SOURCE_DIR}
   ${CMAKE_SOURCE_DIR}/data/catalog.txt
   ${CMAKE_SOURCE_DIR}/data/music/morning.pcm
   ${CMAKE_SOURCE_DIR}/data/music/afternoon.pcm
-  ${CMAKE_SOURCE_DIR}/data/music/night.pcm)
+  ${CMAKE_SOURCE_DIR}/data/music/night.pcm
+  ${CMAKE_SOURCE_DIR}/data/music/darkness.pcm
+  ${CMAKE_SOURCE_DIR}/data/music/dawn.pcm)
 set(ws_files)
 if(WS_R2_TEST)
   list(APPEND ws_files "${CMAKE_SOURCE_DIR}/data/certs/r2-ca.pem" data/certs/r2-ca.pem)

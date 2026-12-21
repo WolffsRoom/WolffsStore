@@ -1,0 +1,42 @@
+{
+  "sample_rate": 24000,
+  "channels": 1,
+  "format": "s16le",
+  "tracks": {
+    "morning": {
+      "source": "WAV/Wolffs_Room_01_Manha_Loop.wav",
+      "source_sha256": "ffab5d222ad61dbe27cf2ed6ab6a7be05d4d4df6661ea6dd5c7e8ed7e37cd237",
+      "bytes": 1843200,
+      "frames": 921600,
+      "sha256": "bf40d0e6da1a6e39fab85af210b46148a3105a888e53c471bd81d91ae7a10e17"
+    },
+    "afternoon": {
+      "source": "WAV/Wolffs_Room_02_Tarde_Loop.wav",
+      "source_sha256": "6a338da218fc50b79727b439cc05d2ef411986582c8a291cabdff8d341a50b55",
+      "bytes": 1536000,
+      "frames": 768000,
+      "sha256": "df917887374360d77229af5895143a3d8baebdda91b6f4b98518e974a9263463"
+    },
+    "night": {
+      "source": "WAV/Wolffs_Room_03_Noite_Loop.wav",
+      "source_sha256": "bd0e876f5fdfe69ce3edc214ca16c6b468be28cb7c95d9e49963c3a38704d68a",
+      "bytes": 1645714,
+      "frames": 822857,
+      "sha256": "bed435475a60d4036d4d6fd19ae412c7864f7a23762219f26f893ed1b28cbffe"
+    },
+    "dawn": {
+      "source": "WAV/Wolffs_Room_04_Madrugada_Loop.wav",
+      "source_sha256": "239e43a3d58ca496d4bce70db0171975258269218cbbc61f82806463944dd55b",
+      "bytes": 2304000,
+      "frames": 1152000,
+      "sha256": "208a0b9c167fbc57fb15306d15d2754ed6a64339312b7736dc721604d08c57d5"
+    },
+    "darkness": {
+      "source": "Darkness_Original/Wolffs_Room_Darkness_Loop.wav",
+      "source_sha256": "cdef99928a04f391566a4f87303e8be399a8a03d0c9b4412b3586bfa3052fa77",
+      "bytes": 1645714,
+      "frames": 822857,
+      "sha256": "9c9e698131b0ea3e92d57f1a2ab2fc79e9d3a58811c3cd73f354d2dad2e758eb"
+    }
+  }
+}

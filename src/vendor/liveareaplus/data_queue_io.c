@@ -23,7 +23,26 @@ int lp_data_save(const LpDataJob*j,const char*leaf,int sync){
  r=sceIoRename(tmp,path);if(r<0){sceIoRename(bak,path);return r;}
  sceIoRemove(bak);return sync?sceIoSync("ux0:",0):0;
 }
+static int icon_status;
+static const char*submit_stage="idle";
+int lp_data_submit_icon_status(void){return icon_status;}
+const char*lp_data_submit_stage(void){return submit_stage;}
+static int copy_icon(const LpDataJob*j,const char*icon){
+ SceIoStat st={0};int r=sceIoGetstat(icon,&st);if(r<0)return r;
+ if(!SCE_S_ISREG(st.st_mode)||st.st_size<33||st.st_size>262144)return (int)0x80010016;
+ SceUID in=sceIoOpen(icon,SCE_O_RDONLY,0);if(in<0)return in;
+ char path[192];lp_data_path(path,sizeof(path),j->token,"notification.png");
+ /* Same public artwork mode as the other queue metadata. */
+ SceUID out=sceIoOpen(path,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0666);
+ if(out<0){sceIoClose(in);return out;}char buf[4096];long long at=0;r=0;
+ while(at<st.st_size){int n=sceIoRead(in,buf,st.st_size-at>sizeof(buf)?sizeof(buf):(unsigned)(st.st_size-at));if(n<=0){r=n<0?n:(int)0x80010005;break;}
+  int done=0;while(done<n){int z=sceIoWrite(out,buf+done,n-done);if(z<=0){r=z<0?z:(int)0x80010005;break;}done+=z;}if(r<0)break;at+=n;
+ }
+ int a=sceIoClose(in),b=sceIoClose(out);if(r>=0&&a<0)r=a;if(r>=0&&b<0)r=b;
+ if(r<0)sceIoRemove(path);return r;
+}
 int lp_data_submit_icon_file(LpDataJob*j,const char*titleid,const char*icon){
+ submit_stage="queue-create";icon_status=0;
  sceIoMkdir("ux0:data",0777);sceIoMkdir("ux0:data/WolffsStoreService",0777);sceIoMkdir(LP_DATA_ROOT,0777);
  j->magic=LP_DATA_MAGIC;j->version=1;j->state=LP_DATA_QUEUED;j->result=0;
  j->token=(uint32_t)sceKernelGetSystemTimeWide();if(!j->token)j->token=1;
@@ -34,14 +53,10 @@ int lp_data_submit_icon_file(LpDataJob*j,const char*titleid,const char*icon){
   SceUID fd=sceIoOpen(p,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0666);
   if(fd>=0){int n=sceIoWrite(fd,titleid,9);int closed=sceIoClose(fd);if(n!=9||closed<0)sceIoRemove(p);}
  }
- if(icon&&icon[0]){
-  SceIoStat st={0};int c=sceIoGetstat(icon,&st);if(c<0||st.st_size<33||st.st_size>262144)return (int)0x80010016;
-  SceUID in=sceIoOpen(icon,SCE_O_RDONLY,0);if(in<0)return in;
-  lp_data_path(p,sizeof(p),j->token,"notification.png");SceUID out=sceIoOpen(p,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0600);
-  if(out<0){sceIoClose(in);return out;}char buf[4096];long long at=0;int result=0;
-  while(at<st.st_size){int n=sceIoRead(in,buf,st.st_size-at>sizeof(buf)?sizeof(buf):(unsigned)(st.st_size-at));if(n<=0){result=(int)0x80010005;break;}int done=0;while(done<n){int z=sceIoWrite(out,buf+done,n-done);if(z<=0){result=(int)0x80010005;break;}done+=z;}if(result<0)break;at+=n;}
-  int a=sceIoClose(in),b=sceIoClose(out);if(result<0||a<0||b<0){sceIoRemove(p);return result<0?result:a<0?a:b;}
- }
+ /* Artwork is auxiliary: a missing or unreadable cache must not block the task. */
+ icon_status=0;
+ if(icon&&icon[0]){submit_stage="notification-icon";icon_status=copy_icon(j,icon);}
+ submit_stage="request-publish";
  return lp_data_save(j,"request",1);
 }
 int lp_data_submit_icon(LpDataJob*j,const char*t){return lp_data_submit_icon_file(j,t,0);}

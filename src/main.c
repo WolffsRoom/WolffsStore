@@ -45,7 +45,7 @@ static void open_beta_key(void);
 #include "re4_texture_signature.h"
 
 #ifndef WS_VERSION
-#define WS_VERSION "1.3.27"
+#define WS_VERSION "1.3.29"
 #endif
 
 /* ================================================================ textos */
@@ -94,7 +94,7 @@ static const char *UI_UTF8[2][S_COUNT] = {
         "The app will close and reopen on its own.", "Update", "Translation", "See downloads", "Back",
         "Home", "Sync", "Downloads", "Language: English", "Sound: on", "Sound: off", "projects",
         "Settings", "Search", "Settings", "Sound effects", "Background music", "Background OST", "Language", "Brightness", "On", "Off",
-        "English", "Automatic", "Audio", "Visual", "General", "Left/Right: change", "Shortcuts: Triangle sync \xb7 Square downloads \xb7 SELECT search \xb7 START settings",
+        "English", "By time", "Audio", "Visual", "General", "Left/Right: change", "Shortcuts: Triangle sync \xb7 Square downloads \xb7 SELECT search \xb7 START settings",
         "Move", "Select", "Search", "Search for", "results", "Nothing found. Try another word.",
         "Search ports, translations, tools and reviews.", "Edit search", "Up to date", "New version: v", "Installed",
         "Installed", "Installed", "Open project", "Queue",
@@ -132,7 +132,7 @@ static const char *UI_UTF8[2][S_COUNT] = {
         "O app vai fechar e abrir de novo sozinho.", "Atualizar", "Tradução", "Ver downloads", "Voltar",
         "Início", "Sincronizar", "Downloads", "Idioma: português", "Som: ligado", "Som: desligado", "projetos",
         "Configurações", "Pesquisar", "Configurações", "Efeitos sonoros", "Música de fundo", "Background OST", "Idioma", "Brilho", "Ligado",
-        "Desligado", "Português (BR)", "Automático", "Áudio", "Visual", "Geral", "Esquerda/direita: muda",
+        "Desligado", "Português (BR)", "Por horário", "Áudio", "Visual", "Geral", "Esquerda/direita: muda",
         "Atalhos: Triângulo sincroniza \xb7 Quadrado downloads \xb7 SELECT pesquisa \xb7 START configurações",
         "Mover", "Selecionar", "Pesquisa", "Pesquisar", "resultados", "Nada encontrado. Tente outra palavra.",
         "Procure ports, traduções, ferramentas e reviews.", "Editar pesquisa", "Atualizado", "Nova versão: v", "Instalado",
@@ -1956,7 +1956,7 @@ static void build_post(int pi) {
     { BetaProject bp;
       if(beta_project(p->slug,&bp)){
         int bg=box_begin(rx,ry,rw);float yy=ry+in,iw=rw-2*in;
-        yy+=heading("BETA TESTING",rx+in,yy,iw,2,C_WHITE,0,0,1,24)+16;
+        yy+=heading("BETA TESTING",rx+in,yy,iw,2,C_GOLD,0,0,1,24)+16;
         yy+=para(keep(bp.version),rx+in,yy,iw,C_MUTED,0,2,0)+10;
         if(bp.notes[0])yy+=para(keep(bp.notes),rx+in,yy,iw,C_TEXT,0,8,0)+14;
         for(int bi=0;bi<bp.count;bi++){
@@ -1967,7 +1967,9 @@ static void build_post(int pi) {
             yy+=(bit>=0?items[bit].h:48)+12;
         }
         yy+=para(lang==LANG_PT?"Arquivos em ux0:Downloads/Beta.":"Files in ux0:Downloads/Beta.",rx+in,yy,iw,C_MUTED,0,3,0)+8;
-         if(bp.report){int bit=button("Report Issue",rx+in,yy,iw,0,A_BETA_REPORT,0,NULL,-1);yy+=(bit>=0?items[bit].h:48)+12;}
+         if(bp.report){int first=nops;int bit=button("Report Issue",rx+in,yy,iw,0,A_BETA_REPORT,0,NULL,-1);
+          for(int oi=first;oi<nops;oi++)if(ops[oi].type==OP_TITLE||ops[oi].type==OP_FRAME)ops[oi].c=ops[oi].cf=C_PROGRESS_LOW;
+          yy+=(bit>=0?items[bit].h:48)+12;}
         ry+=box_end(bg,rx,ry,rw,yy)+36;pop_range(bg,box_pop);box_pop+=.1;
       }
     }
@@ -3083,7 +3085,7 @@ static void settings_load(void) {
         if (!strncmp(l, "music=0", 7)) audio_set_music(0);
         if (!strncmp(l, "ost=", 4)) {
             int mode = atoi(l + 4);
-            if (mode >= 0 && mode <= 4) audio_set_ost_mode(mode);
+            if (mode >= 0 && mode < AUDIO_OST_COUNT) audio_set_ost_mode(mode);
         }
         if (!strncmp(l, "bright=", 7)) {
             brightness = atoi(l + 7);
@@ -3502,7 +3504,9 @@ static void settings_change(int dir) {
         break;
     case SET_OST: {
         int mode = audio_ost_mode();
-        mode = (mode + (dir < 0 ? 4 : 1)) % 5;
+        static const int order[AUDIO_OST_COUNT]={5,0,1,2,3,4,6};
+        int at=0;while(at<AUDIO_OST_COUNT&&order[at]!=mode)at++;if(at>=AUDIO_OST_COUNT)at=0;
+        mode=order[(at+(dir<0?AUDIO_OST_COUNT-1:1))%AUDIO_OST_COUNT];
         audio_ost_refresh_clock();
         audio_set_ost_mode(mode);
         sfx("tick");
@@ -3559,7 +3563,9 @@ static void draw_settings(void) {
 #endif
     static const int groups[3] = {S_SET_CAT_AUDIO, S_SET_CAT_VISUAL, S_SET_CAT_GENERAL};
     static const int options[SET_COUNT] = {S_SET_SFX, S_SET_MUSIC, S_SET_OST, S_SET_LANG, S_SET_BRIGHT, -1};
-    static const char *tracks[] = {"", "Original", "Morning Pixels", "Afternoon Arcade", "Night Shift"};
+    static const char *tracks[2][AUDIO_OST_COUNT] = {
+        {"", "Original", "Morning", "Afternoon", "Night", "Default", "Dawn"},
+        {"", "Original", "Manhã", "Tarde", "Noite", "Padrão", "Madrugada"}};
 
     for (int r = 0; r < rows; ++r) {
         float stagger = fmaxf(0.f, fminf(1.f, (float)((e - r * .038) / .20)));
@@ -3650,7 +3656,7 @@ static void draw_settings(void) {
         } else {
             const char *value = option == SET_SFX ? TXT(audio_enabled() ? S_ON : S_OFF) :
                                 option == SET_MUSIC ? TXT(audio_music() ? S_ON : S_OFF) :
-                                option == SET_OST ? (audio_ost_mode() == 0 ? TXT(S_AUTO_OST) : tracks[audio_ost_mode()]) :
+                                option == SET_OST ? (audio_ost_mode() == 0 ? TXT(S_AUTO_OST) : keep(tracks[lang][audio_ost_mode()])) :
                                 option == SET_BACKGROUND ? TXT(background_downloads ? S_ON : S_OFF) :
                                 (lang == LANG_EN ? "English" : "Portugu\xeas (BR)");
             char up[48];
@@ -3879,7 +3885,7 @@ static void draw_report(void){
  vita2d_draw_rectangle(0,0,SCR_W,SCR_H,RGBA8(0,0,0,0xE5));halo_draw(x-12,y-12,w+24,h+24,0,1);
  vita2d_draw_rectangle(x,y,w,h,C_PANEL);frame_rect(x,y,w,h,4,C_WHITE);
  if(report_attach_open){draw_report_attachments(x,y,w);return;}
- title_draw("REPORT ISSUE",x+24,y+18,2,C_WHITE);
+ title_draw("REPORT ISSUE",x+24,y+18,2,C_PROGRESS_LOW);
  char info[230];snprintf(info,sizeof(info),"%s / %s",report_name,report_version);
  while(strlen(info)>4&&body_width(info)>w-48){size_t n=strlen(info);info[n-4]='.';info[n-3]='.';info[n-2]='.';info[n-1]=0;}
  body_draw(info,x+24,y+47,C_MUTED);
@@ -5293,13 +5299,13 @@ static void draw_update_notes(void) {
     /* Concise, user-visible update notes MUST change with every release. */
 #if WS_BACKGROUND_DATA
     static const char *pt[] = {
-        "Teste de download corrigido na loja principal.",
-        "ZIP público de 8 MiB; sem acesso beta.",
-        "VPKs beta com segundo plano e ícones."};
+        "Downloads beta em segundo plano corrigidos.",
+        "Nova música padrão e quatro faixas por horário.",
+        "Original mantida; cores da seção beta ajustadas."};
     static const char *en[] = {
-        "Background download test fixed for the main Store.",
-        "Public 8 MiB ZIP; no beta access required.",
-        "Background beta VPKs with project icons."};
+        "Beta background download queue fixed.",
+        "New default music and four daypart tracks.",
+        "Original kept; beta section colors updated."};
 #else
     static const char *pt[] = {
         "RE4: MediaFire como servidor prioritario.",

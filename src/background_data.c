@@ -189,7 +189,9 @@ int ws_bg_submit_icon(LpDataJob*job,const char*title,const char*titleid,const ch
   if(!ok){ws_bg_format_error(error,sizeof(error),WS_LOAD_RESTART,0);return WS_LOAD_RESTART;}
  }
  utf8_title(title,job->title,sizeof(job->title));
- r=lp_data_submit_icon_file(job,titleid,icon);if(r<0)ws_bg_format_error(error,sizeof(error),r,job->reserved==LP_DATA_R2_RE4);return r;
+ r=lp_data_submit_icon_file(job,titleid,icon);
+ ws_log("resident: queue stage=%s result=%08X icon=%08X valid=%d mode=%u index=%d total=%llu",lp_data_submit_stage(),(unsigned)r,(unsigned)lp_data_submit_icon_status(),lp_data_job_valid(job),(unsigned)job->reserved,job->download_index,(unsigned long long)job->total);
+ if(r<0)ws_bg_format_error(error,sizeof(error),r,job->reserved==LP_DATA_R2_RE4);return r;
 #else
  (void)job;(void)title;(void)titleid;(void)icon;return -1;
 #endif
