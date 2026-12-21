@@ -1,0 +1,2 @@
+from pathlib import Path
+store=Path(__file__).resolve().parents[2];w=Path(__file__).resolve().parent;s=(store/'src/main.c').read_text();a=s.index('static void ws_vdb_open(int mode){');b=s.index('static void close_translation_confirm(',a);methods=s[a:b];a=s.index('    case SET_BACKGROUND:');b=s.index('    case SET_BRIGHT:',a);case=s[a:b].replace('    case SET_BACKGROUND:','').replace('        break;','');(w/'store_guard.c').write_text((w/'store_prefix.c').read_text()+methods+'\nstatic void change_background(void){'+case+'settings_save();}\n'+(w/'store_suffix.c').read_text())

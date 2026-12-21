@@ -41,6 +41,7 @@ typedef struct {
     int needs_data;
     int re4_mode; /* 1 multipart, 2 HD pack, 3 restore original */
     char re4_hash[65];
+    char data_root[96],data_sha256[65]; /* optional generic background metadata */
     char tids[8][10];
     int ntids;
 } Download;
@@ -63,7 +64,8 @@ typedef struct {
     char *video_file; /* .mp4 que o app toca dentro dele (vazio = abre o YouTube) */
     PostText t[2];
     /* v2 (store.json): imagens no cache do cartão; vazio = usa as do VPK (data/posts) */
-    char *cover_url, *shot_url[MAX_SHOTS];
+    char *cover_url, *download_icon_url, *shot_url[MAX_SHOTS];
+    char notification_titleid[10];
     Download dls[MAX_DLS];
     int ndls;
 } Post;

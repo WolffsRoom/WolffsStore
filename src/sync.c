@@ -108,10 +108,11 @@ static int sync_thread(SceSize args, void *argp) {
     fetch_latest_release(&staged_app);
     /* capas primeiro (aparecem nas listas), depois as capturas */
     int total = 0, done = 0;
-    for (int i = 0; i < n; i++) total += 1 + staged[i].shots;
+    for (int i = 0; i < n; i++) total += 1 + staged[i].shots + !!staged[i].download_icon_url;
     for (int i = 0; i < n; i++) {
         fetch_image(staged[i].cover_url);
         progress = (float)++done / total;
+        if(staged[i].download_icon_url){fetch_image(staged[i].download_icon_url);progress=(float)++done/total;}
     }
     for (int i = 0; i < n; i++)
         for (int k = 0; k < staged[i].shots; k++) {

@@ -39,7 +39,7 @@ class VitaPackageInstallerTests(unittest.TestCase):
         self.assertIn("app_preflight(payload, dst, backup", self.jobs)
         self.assertLess(self.jobs.index("app_payload_valid(payload, 0, &count)"),
                         self.jobs.index("app_apply_files(payload, dst, backup"))
-        self.assertIn('const char *backup = "ux0:data/WolffsStore/backups/PCSF00007"', self.jobs)
+        self.assertIn('const char *backup = WS_DATA "/backups/PCSF00007"', self.jobs)
         self.assertIn("fs_copy(b, c)", self.jobs)
 
     def test_livearea_ui_and_open_game(self):

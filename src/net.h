@@ -22,6 +22,10 @@ int net_resolve_mediafire(const char *page_url, char *out, size_t cap);
 int net_download(const char *url, const char *path, NetProgress *pr); /* NET_* */
 /* Polls only: verified HTTPS, unlike legacy compatibility downloads. */
 int net_json_verified(const char *url, const char *post_json, char *reply, int reply_size);
+#ifdef WS_BETA_TEST
+int net_beta_download(const char*url,const char*path,NetProgress*pr,long long size,const char*hash,char transfer[33]);
+void net_beta_complete(const char*url,const char*hash,const char*transfer);
+#endif
 const char *net_error(void);                      /* texto do último erro */
 
 #endif

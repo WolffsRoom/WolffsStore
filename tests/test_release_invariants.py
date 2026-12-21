@@ -47,7 +47,7 @@ class ReleaseInvariants(unittest.TestCase):
         self.assertIn('set(WS_UPDATER_TITLEID "WFFS00043")', self.cmake)
         self.assertIn('set(WS_FILE_VERSION "1.2.0")', self.cmake)
         self.assertIn('set(WS_SFO_VERSION "01.20")', self.cmake)
-        self.assertIn('#define WS_VERSION "1.2.0"', self.main)
+        self.assertIn('#define WS_VERSION "1.3.26"', self.main)
         self.assertIn('#define MAIN_TITLE "WFFS00042"', self.updater)
         self.assertNotIn('set(WS_TITLEID "WOLF00001")',self.cmake)
         self.assertNotIn('#define MAIN_TITLE "WOLF00001"',self.updater)
@@ -302,7 +302,7 @@ class ReleaseInvariants(unittest.TestCase):
             self.assertFalse(valid(error))
 
     def test_settings_has_compact_nested_pages(self):
-        self.assertIn("enum { SETTINGS_ROOT, SETTINGS_AUDIO, SETTINGS_VISUAL, SETTINGS_GENERAL }",self.main)
+        self.assertRegex(self.main,r"enum \{ SETTINGS_ROOT, SETTINGS_AUDIO, SETTINGS_VISUAL, SETTINGS_GENERAL(?:, SETTINGS_BETA, SETTINGS_BETA_PROJECTS)? \};")
         self.assertIn("148 + settings_rows() * *rh",self.main)
         self.assertIn("settings_page = SETTINGS_ROOT",self.main)
         self.assertIn("settings_page = settings_row == 0 ? SETTINGS_AUDIO",self.main)
@@ -508,6 +508,20 @@ class ReleaseInvariants(unittest.TestCase):
         self.assertIn("void audio_set_ost_mode(int mode)",header)
         self.assertIn("int audio_ost_mode(void)",header)
         self.assertIn("void audio_ost_refresh_clock(void)",header)
+
+    def test_background_downloads_have_a_global_setting_and_re4_explanation(self):
+        self.assertIn("background_downloads", self.main)
+        self.assertIn("background=%d", self.main)
+        self.assertIn("Downloads em segundo plano", self.main)
+        self.assertIn("RE4 usa instalacao especial", self.main)
+        self.assertIn("ws_bg_supported(d) && background_downloads", self.main)
+
+    def test_data_download_uses_one_button_and_mode_picker(self):
+        self.assertNotIn("A_DL_BACKGROUND", self.main)
+        self.assertIn("COMO BAIXAR?", self.main)
+        self.assertIn("NA LOJA", self.main)
+        self.assertIn("SEGUNDO PLANO", self.main)
+        self.assertIn("close_data_choice", self.main)
 
 
 

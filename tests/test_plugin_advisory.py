@@ -32,7 +32,7 @@ class PluginAdvisoryTests(unittest.TestCase):
         self.assertIn("close_plugin_advice(0)", self.main)
         self.assertIn("close_plugin_advice(1)", self.main)
         self.assertIn("draw_plugin_advice();", self.main)
-        self.assertIn("&& plugin_advice_post < 0)", self.main)
+        self.assertIn("&& plugin_advice_post < 0 && data_choice_post < 0 && !vdb_modal", self.main)
         self.assertIn("jobs_add(p, di", self.main)
         self.assertIn("advisory_plugin[0]", self.main)
 

@@ -1,3 +1,8 @@
+#include <psp2/power.h>
+#ifdef WS_UNIFIED_SERVICE
+#include "liveareaplus/vdb_guard.h"
+#endif
+#include "download_choice.h"
 /* Wolff's Store - o site Wolff's Room no PS Vita.
  * Mesmo visual, fontes, animações e sons do site (repo WolffsRoomSite). */
 #include <psp2/appmgr.h>
@@ -25,16 +30,21 @@
 #include "gfx.h"
 #include "install.h"
 #include "jobs.h"
+#include "background_data.h"
 #include "video.h"
 #include "net.h"
 #include "registry.h"
 #include "polls.h"
+#ifdef WS_BETA_TEST
+#include "beta.h"
+static void open_beta_key(void);
+#endif
 #include "vpk_version.h"
 #include "sync.h"
 #include "re4_texture_signature.h"
 
 #ifndef WS_VERSION
-#define WS_VERSION "1.2.0"
+#define WS_VERSION "1.3.26"
 #endif
 
 /* ================================================================ textos */
@@ -163,6 +173,17 @@ static int deck_direction = 0;
 static int dls_from = V_HOME, dls_from_arg = 0;
 static float hint_h = 36; /* barra de dicas (+ faixa de status quando aparece) */
 static int brightness = 100;  /* % (escurece a imagem do app; 40..100) */
+/* Preference only controls whether new jobs may be offered/submitted. Jobs
+ * already handed to the resident keep running when this is turned off. */
+static int background_downloads = 0;
+static int vdb_modal=0,vdb_row=0,vdb_touch=-1;
+static unsigned vdb_generation=0,vdb_touch_generation=0;
+static int vdb_error=0,vdb_disable_failed=0;
+static double vdb_opened=0;
+static int ws_vdb_request(void);
+static void ws_vdb_select(int choice);
+static int ws_vdb_hit(float x,float y);
+
 static int settings_open = 0, settings_row = 0, settings_page = 0, settings_root_row = 0;
 static int poll_selected = -1;
 static double poll_anim_t0 = -100;
@@ -177,9 +198,20 @@ static int trans_confirm_post = -1, trans_confirm_dl = -1;
 static int trans_confirm_mod = 0, trans_confirm_backup = 0, trans_confirm_plugin = 0;
 static int trans_confirm_app = 0, trans_confirm_base_missing = 0;
 static int plugin_advice_post = -1, plugin_advice_dl = -1;
+static int data_choice_post = -1, data_choice_dl = -1, data_choice_row = 0, data_choice_touch = -1;
 static double settings_t0 = -10;
 static char search_q[128] = "";
 static int ime_open = 0;
+#ifdef WS_BETA_TEST
+static int report_open,report_row,report_category,report_consent,report_system;
+static BetaProject report_mapped;
+static unsigned report_selected;
+static long long report_sizes[BETA_MAX_ATTACHMENTS];
+static int report_attach_open,report_attach_row,report_attach_page;
+static char report_slug[64],report_version[41],report_name[160],report_title[121],report_description[513],report_user[40],report_notice[128];
+#else
+#define report_open 0
+#endif
 static int sync_manual = 0, sync_reported = 1;
 static AppRelease app_rel;
 static int upd_job = -1, upd_skipped = 0; /* atualização do próprio app */
@@ -220,7 +252,7 @@ static void journal_mark_seen(void) {
              (int)strlen(journal_seen_slug));
 }
 
-static vita2d_texture *cover_tex[MAX_POSTS];
+static vita2d_texture *cover_tex[MAX_POSTS], *download_icon_tex[MAX_POSTS];
 static vita2d_texture *mos_tex[8];
 static const int MOS_W[8] = {12, 20, 32, 48, 72, 112, 176, 288};
 static vita2d_texture *shot_tex[16];
@@ -245,7 +277,7 @@ enum { OP_RECT, OP_FRAME, OP_TITLE, OP_BODY, OP_TEX, OP_HALO, OP_BAR, OP_STAGE, 
        OP_BADGE, OP_DLJOB, OP_JOBROW, OP_WARN, OP_HLABEL, OP_ICON, OP_TROPHY, OP_DECK_CARD };
 enum { A_NONE, A_POST, A_PEEK, A_ALL, A_HOME, A_BACK, A_URL, A_SHOT, A_TOP, A_START,
        A_SYNC, A_DLS, A_LANG, A_SOUND, A_DL, A_CANCEL, A_CLEAR, A_SETTINGS, A_SEARCH, A_SEARCHBOX, A_REGUPD, A_VIDEO, A_LAUNCH,
-       A_POLL_CHOOSE, A_POLL_SEND, A_CAT_FILTER, A_DECK_CARD, A_DECK_ARROW };
+       A_POLL_CHOOSE, A_POLL_SEND, A_CAT_FILTER, A_DECK_CARD, A_DECK_ARROW, A_BETA_DL, A_BETA_REPORT, A_PAUSE, A_INSTALL_READY };
 
 typedef struct {
     int type, item, scale, bold;
@@ -1219,6 +1251,23 @@ static const char *cat_filter_label(int c, int section) {
     return cat_section_label(c, section);
 }
 
+/* Beta-only filter is an independent view, not a public post group. */
+#define CAT_FILTER_BETA 4
+static int cat_has_beta_filter(int c){
+#ifdef WS_BETA_TEST
+    return c==CAT_PORTS||c==CAT_TOOLS;
+#else
+    (void)c;return 0;
+#endif
+}
+static int cat_beta_match(int c,const Post *p){
+#ifdef WS_BETA_TEST
+    BetaProject bp;
+    return p->cat==c&&beta_project(p->slug,&bp);
+#else
+    (void)c;(void)p;return 0;
+#endif
+}
 static void build_cat(int c) {
     layout_begin();
     float y = page_bar(header() + 24, A_HOME, TXT(S_CAT0 + c), NULL) + 32;
@@ -1240,16 +1289,16 @@ static void build_cat(int c) {
     /* Two uniform 344x48 tiles per row. The final odd tile (normally All
      * plus four sections = five buttons) is centered, not left-aligned. */
     const int columns = 2;
-    const int total_buttons = count + 1;
+    const int total_buttons = count + 1 + cat_has_beta_filter(c);
     const float fw = 344.f, gap_x = 16.f, gap_y = 70.f;
-    for (int slot = -1; slot < count; ++slot) {
+    for (int slot = -1; slot < count + cat_has_beta_filter(c); ++slot) {
         int number = 0;
         for (int i = 0; i < g_nposts; ++i)
-            if (slot < 0 ? g_posts[i].cat == c : cat_post_in_section(c, slot, &g_posts[i]))
+            if (slot < 0 ? g_posts[i].cat == c : slot==CAT_FILTER_BETA ? cat_beta_match(c,&g_posts[i]) : cat_post_in_section(c, slot, &g_posts[i]))
                 ++number;
         char label[112];
         snprintf(label, sizeof(label), "%s (%d)",
-                 slot < 0 ? (lang == LANG_PT ? "Todos" : "All") : cat_filter_label(c, slot),
+                 slot < 0 ? (lang == LANG_PT ? "Todos" : "All") : slot==CAT_FILTER_BETA ? "Beta-test" : cat_filter_label(c, slot),
                  number);
         int position = slot + 1, row = position / columns;
         int row_remaining = total_buttons - row * columns;
@@ -1264,6 +1313,15 @@ static void build_cat(int c) {
     y += ((total_buttons + columns - 1) / columns) * gap_y + 12.f;
     rect(24, y, 912, 4, C_LINE);
     y += 32;
+    if(cat_has_beta_filter(c)&&cat_filter[c]==CAT_FILTER_BETA){
+        int ids[MAX_POSTS],n=0;
+        for(int i=0;i<g_nposts;i++)if(cat_beta_match(c,&g_posts[i]))ids[n++]=i;
+        char gh[64];snprintf(gh,sizeof(gh),"BETA-TEST (%d)",n);
+        y+=heading(gh,24,y,912,2,C_SOFT,0,1,1,24)+28;
+        if(n)y+=grid(ids,n,y,view_t0+.12,.06);
+        else y+=para(lang==LANG_PT?"Nenhum projeto beta autorizado nesta categoria.":"No authorized beta projects in this category.",24,y,912,C_MUTED,1,3,0);
+        y+=44;
+    }else
     for (int section = 0; section < count; ++section) {
         if (cat_filter[c] >= 0 && cat_filter[c] != section) continue;
         int ids[MAX_POSTS], n = 0;
@@ -1824,6 +1882,14 @@ static void build_post(int pi) {
                 o->item = it;
                 yy += items[it].h + 14;
             }
+            if(ws_bg_supported(d) && background_downloads){
+                yy+=para(lang==LANG_PT?"Ao baixar, escolha Na Loja ou Segundo plano.":"When downloading, choose In Store or In background.",rx+in,yy,iw,C_MUTED,0,2,0)+8;
+            } else if (background_downloads && d->type == DL_DATA && d->re4_mode) {
+                yy += para(lang == LANG_PT ?
+                    "RE4 usa instalacao especial e continua no download atual; nao e enviado a LiveArea." :
+                    "RE4 uses a special installer and stays on the current download; it is not sent to LiveArea.",
+                    rx + in, yy, iw, C_MUTED, 0, 3, 0) + 8;
+            }
             if (d->type == DL_VPK && d->needs_data) {
                 op(OP_WARN, rx + in, yy + 2, 20, 20);
                 yy += para(TXT(S_DATA_WARN), rx + in + 28, yy, iw - 28, C_TEXT, 0, 6, 0) + 10;
@@ -1884,6 +1950,26 @@ static void build_post(int pi) {
         pop_range(bg, box_pop);
         box_pop += .1;
     }
+#ifdef WS_BETA_TEST
+    { BetaProject bp;
+      if(beta_project(p->slug,&bp)){
+        int bg=box_begin(rx,ry,rw);float yy=ry+in,iw=rw-2*in;
+        yy+=heading("BETA TESTING",rx+in,yy,iw,2,C_WHITE,0,0,1,24)+16;
+        yy+=para(keep(bp.version),rx+in,yy,iw,C_MUTED,0,2,0)+10;
+        if(bp.notes[0])yy+=para(keep(bp.notes),rx+in,yy,iw,C_TEXT,0,8,0)+14;
+        for(int bi=0;bi<bp.count;bi++){
+            char label[160],sz[24];fmt_size(bp.assets[bi].size,sz,sizeof(sz));
+            snprintf(label,sizeof(label),"%s: %s (%s)",!strcmp(bp.assets[bi].type,"vpk")?"VPK":"Data",bp.assets[bi].name,sz);
+            yy+=para(keep(label),rx+in,yy,iw,C_WHITE,0,3,0)+8;
+            int bit=button(!strcmp(bp.assets[bi].type,"vpk")?"VPK":"Data",rx+in,yy,iw,1,A_BETA_DL,bi,NULL,-1);
+            yy+=(bit>=0?items[bit].h:48)+12;
+        }
+        yy+=para(lang==LANG_PT?"Arquivos em ux0:Downloads/Beta.":"Files in ux0:Downloads/Beta.",rx+in,yy,iw,C_MUTED,0,3,0)+8;
+         if(bp.report){int bit=button("Report Issue",rx+in,yy,iw,0,A_BETA_REPORT,0,NULL,-1);yy+=(bit>=0?items[bit].h:48)+12;}
+        ry+=box_end(bg,rx,ry,rw,yy)+36;pop_range(bg,box_pop);box_pop+=.1;
+      }
+    }
+#endif
     /* GitHub release asset downloads: appears after Downloads, before Details.
      * Unknown counts remain hidden instead of showing a misleading zero. */
     if (p->github_downloads_total >= 0 && (p->ndls || t->nlinks)) {
@@ -2011,6 +2097,9 @@ static void build_post(int pi) {
 }
 
 static const char *job_state_text(const Job *j) {
+    if(jobs_vpk_ready(j))return lang==LANG_PT?"Pronto para instalar":"Ready to install";
+    if(j->paused&&j->state<J_DONE)return j->paused==1?(lang==LANG_PT?"Pausado":"Paused"):(lang==LANG_PT?"Aguarde...":"Please wait...");
+    if (j->background && (j->state == J_INSTALL || j->state == J_RESOLVE) && j->msg[0]) return j->msg;
     switch (j->state) {
     case J_QUEUED: return TXT(S_QUEUED);
     case J_RESOLVE: return TXT(S_RESOLVING_LINK);
@@ -2027,6 +2116,7 @@ static const char *job_state_text(const Job *j) {
 static const char *job_file_label(const Job *j) {
     if (j->kind == JK_VPK || j->kind == JK_SELF)
         return lang == LANG_PT ? "Arquivo: VPK" : "File: VPK";
+    if(!strcmp(j->slug,"resident-evil-4-livearea-manual")&&!strcmp(j->file,"re4gc-r2-test.zip"))return lang==LANG_PT?"Arquivo: Dados":"File: Data";
     if (j->kind == JK_DATA && j->re4_mode != 2 && j->re4_mode != 3 &&
         !(strcmp(j->slug, "resident-evil-4-livearea-manual") == 0 &&
           strncmp(j->file, "Textures-", 9) == 0))
@@ -2045,6 +2135,10 @@ static const char *job_texture_level(const Job *j) {
     return "";
 }
 
+static int job_post_index(const char*slug){
+ for(int i=0;i<g_nposts;i++)if(!strcmp(slug,g_posts[i].slug))return i;
+ return -1;
+}
 static void build_dls(void) {
     layout_begin();
     float y = page_bar(header() + 24, A_BACK, TXT(S_DOWNLOADS), NULL) + 32;
@@ -2074,23 +2168,36 @@ static void build_dls(void) {
         Job *j = jobs_get(i);
         if (!j) continue;
         char t[128];
-        snprintf(t, sizeof(t), "%s%s%s", j->name, j->version[0] ? " v" : "", j->version);
+        int pi=job_post_index(j->slug);
+        const char*name=pi>=0&&g_posts[pi].t[lang].title&&g_posts[pi].t[lang].title[0]?g_posts[pi].t[lang].title:j->name;
+        if(!strcmp(j->slug,"resident-evil-4-livearea-manual"))name="Resident Evil 4 - DE";
+        snprintf(t, sizeof(t), "%s%s%s", name, j->version[0]&&strcmp(j->version,"R2 Beta") ? " v" : "", strcmp(j->version,"R2 Beta")?j->version:"");
+        vita2d_texture*icon=pi>=0?download_icon_tex[pi]:NULL;
+        float tx=icon?142:48,tw=icon?548:642;
         char *lines[2];
         static char buf[256];
-        int nl = wrap_title(t, 2, 560, lines, 2, buf, sizeof(buf));
+        int nl = wrap_title(t, 2, tw, lines, 2, buf, sizeof(buf));
         float extra = nl > 1 ? 24 : 0;
-        float rh = 140 + extra;
+        float rh = 164 + extra;
         int first = nops;
         rect(24, y, 912, rh, C_PANEL);
         frame(24, y, 912, rh, C_BORDER, C_BORDER, -1);
-        for (int k = 0; k < nl; k++) title(keep(lines[k]), 48, y + 18 + k * 24, 2, C_WHITE, 0);
+        if(icon){Op*im=op(OP_TEX,48,y+20,78,78);im->tex=icon;im->c=C_WHITE;}
+        for (int k = 0; k < nl; k++) title(keep(lines[k]), tx, y + 18 + k * 24, 2, C_WHITE, 0);
         char label[96];
         const char *level = job_texture_level(j);
         snprintf(label, sizeof(label), "%s%s%s", job_file_label(j), level[0] ? " - " : "", level);
-        body(keep(label), 48, y + 44 + extra, C_MUTED);
-        Op *o = op(OP_JOBROW, 48, y + 76 + extra, 560, 40);
+        body(keep(label), tx, y + 44 + extra, C_MUTED);
+        Op *o = op(OP_JOBROW, tx, y + 76 + extra, tw, 64);
         o->scale = j->id;
-        if (j->state < J_DONE) button(TXT(S_CANCEL), 936 - 24 - 220, y + 46 + extra * .5f, 220, 0, A_CANCEL, j->id, NULL, -1);
+        if(jobs_vpk_ready(j))button(lang==LANG_PT?"Instalar":"Install",692,y+20+extra*.5f,220,0,A_INSTALL_READY,j->id,NULL,-1);
+        if(j->state<J_DONE){
+            float by=y+20+extra*.5f;
+            if(j->background&&j->can_pause&&j->paused!=2){
+                button(j->paused?(lang==LANG_PT?"Retomar":"Resume"):(lang==LANG_PT?"Pausar":"Pause"),692,by,220,0,A_PAUSE,j->id,NULL,-1);by+=54;
+            }
+            button(TXT(S_CANCEL),692,by,220,0,A_CANCEL,j->id,NULL,-1);
+        }
         pop_range(first, view_t0 + .08 + (n - 1 - i) * .05);
         y += rh + 20;
     }
@@ -2118,17 +2225,19 @@ static void build_dls(void) {
         frame(24, y, 912, rh, C_BORDER, C_BORDER, -1);
         char *lines[2];
         static char buf2[256];
+        vita2d_texture*icon=download_icon_tex[pi];float tx=icon?130:48;
+        if(icon){Op*im=op(OP_TEX,48,y+16,64,64);im->tex=icon;im->c=C_WHITE;}
         const char *display_name = g_posts[pi].t[lang].title;
         if (!display_name || !display_name[0])
             display_name = e->name[0] ? e->name : d->name;
         if (wrap_title(display_name, 2, 560, lines, 1, buf2, sizeof(buf2)))
-            title(keep(lines[0]), 48, y + 20, 2, C_WHITE, 0);
+            title(keep(lines[0]), tx, y + 20, 2, C_WHITE, 0);
         char s[192];
         snprintf(s, sizeof(s), "%s%s", TXT(S_INSTALLED_V), st.inst_ver[0] ? st.inst_ver : "?");
         if (st.update) snprintf(s + strlen(s), sizeof(s) - strlen(s), " \xb7 %s%s", TXT(S_ST_NEWVER), d->version);
         else snprintf(s + strlen(s), sizeof(s) - strlen(s), " \xb7 %s", TXT(S_ST_UPTODATE));
         snprintf(s + strlen(s), sizeof(s) - strlen(s), " \xb7 %s", e->path);
-        para(s, 48, y + 50, 560, st.update ? C_WHITE : C_MUTED, 0, 1, st.update);
+        para(s, tx, y + 50, 642-tx+48, st.update ? C_WHITE : C_MUTED, 0, 1, st.update);
         if (st.update) button(TXT(S_DL_UPDATE), 936 - 24 - 220, y + 24, 220, 1, A_REGUPD, r, NULL, -1);
         else if (st.tid[0]) {
             static char tids[MAX_REG][16]; /* o botão guarda o ponteiro */
@@ -2636,23 +2745,26 @@ static void draw_jobrow(const Op *o, float x, float y, float al) {
     if (!j) return;
     float k = job_frac(j);
     /* Warm scanning light during multi-stage download/extract/install. */
-    if (j->state < J_DONE) {
+    if (j->state < J_DONE && !j->paused) {
         float scan = fmodf((float)now_s * 105.f, o->w + 64.f) - 32.f;
         float left = fmaxf(0.f, scan);
         float sw = fmaxf(0.f, fminf(32.f, o->w - left));
-        vita2d_draw_rectangle(x, y + 26, o->w, 3, col_alpha(C_LINE, al));
-        if (sw > 0) vita2d_draw_rectangle(x + left, y + 26, sw, 3,
+        vita2d_draw_rectangle(x, y + 46, o->w, 3, col_alpha(C_LINE, al));
+        if (sw > 0) vita2d_draw_rectangle(x + left, y + 46, sw, 3,
                                            col_alpha(C_GOLD, al * .7f));
     }
     char t[256], a[24], b[24];
     fmt_size(j->pr.done, a, sizeof(a));
     fmt_size(j->pr.total, b, sizeof(b));
-    if (j->state == J_DOWNLOAD && j->pr.done > 0) {
-        char sp[24];
-        fmt_size((long long)j->pr.speed, sp, sizeof(sp));
-        char spd[40] = "";
-        if (sp[0]) snprintf(spd, sizeof(spd), " \xb7 %s/s", sp);
-        snprintf(t, sizeof(t), "%s %d%% \xb7 %s / %s%s", job_state_text(j), (int)(k * 100), a[0] ? a : "0 KB", b[0] ? b : "?", spd);
+    char detail[96]="";
+    if (j->state == J_DOWNLOAD || j->paused) {
+        if(j->pr.total>0)snprintf(t,sizeof(t),"%s %d%% \xb7 %s / %s",job_state_text(j),(int)(k*100),a[0]?a:"0 KB",b);
+        else snprintf(t,sizeof(t),"%s %s",job_state_text(j),a[0]?a:"0 KB");
+        if(!j->paused&&j->pr.speed>1024&&j->pr.total>j->pr.done){
+            char sp[24];fmt_size((long long)j->pr.speed,sp,sizeof(sp));
+            long long eta=(long long)((j->pr.total-j->pr.done)/j->pr.speed);
+            snprintf(detail,sizeof(detail),"%s/s \xb7 ETA %lldm %02llds",sp,eta/60,eta%60);
+        }
     } else if (j->state == J_DONE && j->msg[0] && strcmp(j->msg, "pronto")) {
         snprintf(t, sizeof(t), "%s \xb7 %s", job_state_text(j), j->msg);
     } else if (j->state == J_ERROR || j->state == J_CANCELED) {
@@ -2662,18 +2774,19 @@ static void draw_jobrow(const Op *o, float x, float y, float al) {
     }
     char *lines[2];
     static char buf[512];
-    int n = wrap_body(t, (int)o->w, lines, 1, buf, sizeof(buf));
-    if (n) body_draw(lines[0], x, y - 4, col_alpha(j->state == J_ERROR ? C_WHITE : C_SOFT, al));
+    int n = wrap_body(t, (int)o->w, lines, detail[0]?1:2, buf, sizeof(buf));
+    for(int i=0;i<n;i++)body_draw(lines[i],x,y-4+i*21,col_alpha(j->state==J_ERROR?C_WHITE:C_SOFT,al));
+    if(detail[0])body_draw(detail,x,y+17,col_alpha(C_MUTED,al));
     if (j->state < J_DONE || j->state == J_DONE) {
         int busy = (j->state == J_EXTRACT && j->phase) || j->state == J_INSTALL ||
                    j->state == J_RESOLVE || (j->state == J_DOWNLOAD && j->pr.done <= 0);
-        vita2d_draw_rectangle(x, y + 26, o->w, 16, col_alpha(C_DARK, al));
-        if (busy) {
+        vita2d_draw_rectangle(x, y + 46, o->w, 16, col_alpha(C_DARK, al));
+        if (busy && !j->paused) {
             int off = (int)(now_s * 35) % 24;
             for (float sx = -24 + off; sx < o->w; sx += 24)
-                if (sx >= 0) vita2d_draw_rectangle(x + sx, y + 30, 12, 8, col_alpha(C_SOFT, al));
+                if (sx >= 0) vita2d_draw_rectangle(x + sx, y + 50, 12, 8, col_alpha(C_SOFT, al));
         } else {
-            seg_bar(x, y + 30, o->w, 8, k, col_alpha(C_WHITE, al), col_alpha(RGBA8(0x24, 0x24, 0x24, 0xFF), al));
+            seg_bar(x, y + 50, o->w, 8, k, col_alpha(C_WHITE, al), col_alpha(RGBA8(0x24, 0x24, 0x24, 0xFF), al));
         }
     }
 }
@@ -2948,16 +3061,17 @@ static void draw_viewer(void) {
 /* ================================================================ navegação */
 
 static void settings_save(void) {
-    sceIoMkdir("ux0:data/WolffsStore", 0777);
-    FILE *f = fopen("ux0:data/WolffsStore/settings.txt", "w");
+    sceIoMkdir(WS_DATA, 0777);
+    FILE *f = fopen(WS_DATA "/settings.txt", "w");
     if (!f) return;
-    fprintf(f, "lang=%s\nsound=%d\nmusic=%d\nost=%d\nbright=%d\n",
-            lang == LANG_EN ? "en" : "pt", audio_enabled(), audio_music(), audio_ost_mode(), brightness);
+    fprintf(f, "lang=%s\nsound=%d\nmusic=%d\nost=%d\nbright=%d\nbackground=%d\n",
+            lang == LANG_EN ? "en" : "pt", audio_enabled(), audio_music(), audio_ost_mode(), brightness,
+            background_downloads);
     fclose(f);
 }
 
 static void settings_load(void) {
-    FILE *f = fopen("ux0:data/WolffsStore/settings.txt", "r");
+    FILE *f = fopen(WS_DATA "/settings.txt", "r");
     if (!f) return;
     char l[64];
     while (fgets(l, sizeof(l), f)) {
@@ -2973,6 +3087,7 @@ static void settings_load(void) {
             brightness = atoi(l + 7);
             if (brightness < 40 || brightness > 100) brightness = 100;
         }
+        if (!strncmp(l, "background=", 11)) background_downloads = atoi(l + 11) != 0;
     }
     fclose(f);
 }
@@ -3120,6 +3235,44 @@ static void close_plugin_advice(int install) {
     } else sfx("cancel");
 }
 
+/* Config compatibility is advisory-only: OK never authorizes a download. */
+static void ws_vdb_open(int mode){vdb_opened=now_s;vdb_modal=mode;vdb_row=0;vdb_touch=-1;++vdb_generation;}
+static int ws_vdb_request(void){
+#ifdef WS_UNIFIED_SERVICE
+ LpVdbReport report={0};int r=lp_vdb_check_vita(&report);if(r==LP_VDB_CLEAR)return 0;
+ if(background_downloads){background_downloads=0;settings_save();}
+ vdb_error=r;vdb_disable_failed=0;ws_vdb_open(r<0?3:r==LP_VDB_RESTART?2:1);sfx("open");return 1;
+#else
+ return 0;
+#endif
+}
+static void ws_vdb_select(int choice){
+ int mode=vdb_modal;if(!mode)return;vdb_modal=0;vdb_touch=-1;++vdb_generation;
+#ifdef WS_UNIFIED_SERVICE
+ if(mode==1&&choice==0){LpVdbReport report={0};int r=lp_vdb_disable_vita(&report);background_downloads=0;settings_save();vdb_error=r;vdb_disable_failed=r<0;ws_vdb_open(r<0?3:2);return;}
+ if(mode==2&&choice==0){int r=scePowerRequestColdReset();if(r<0){vdb_error=r;vdb_disable_failed=2;ws_vdb_open(3);}return;}
+#endif
+ sfx("back");
+}
+static int ws_vdb_hit(float x,float y){
+ if(y<358||y>=406)return -1;
+ if(vdb_modal==3)return x>=324&&x<636?0:-1;
+ return x>=132&&x<460?0:x>=500&&x<828?1:-1;
+}
+
+static void close_data_choice(int accept) {
+    if (data_choice_post < 0) return;
+    int pi = data_choice_post, di = data_choice_dl, background = data_choice_row == 1;
+    if(accept&&background&&ws_vdb_request()){data_choice_post=data_choice_dl=-1;return;}
+    data_choice_post = data_choice_dl = -1;
+    if (!accept) { sfx("back"); return; }
+    Post *p = &g_posts[pi];
+    const char *title = p->t[lang].title;
+    int id = background ? jobs_add_background(p, di, title && title[0] ? title : p->dls[di].name) :
+                          jobs_add(p, di, title && title[0] ? title : p->dls[di].name, 0);
+    if (id >= 0) { sfx("download"); go(V_DLS, 0); }
+}
+
 static void close_translation_confirm(int install) {
     if (trans_confirm_post < 0) return;
     int pi = trans_confirm_post, di = trans_confirm_dl;
@@ -3143,6 +3296,7 @@ static void close_translation_confirm(int install) {
 
 static void toggle_lang(void) {
     lang = !lang;
+    jobs_set_language(lang);
     settings_save();
     sfx("tick");
     int f = focus;
@@ -3173,11 +3327,74 @@ static void start_sync(int manual) {
 
 /* ---------------------------------------------------------------- janela de configurações */
 
-enum { SET_SFX, SET_MUSIC, SET_OST, SET_LANG, SET_BRIGHT, SET_COUNT };
-enum { SETTINGS_ROOT, SETTINGS_AUDIO, SETTINGS_VISUAL, SETTINGS_GENERAL };
+enum { SET_SFX, SET_MUSIC, SET_OST, SET_LANG, SET_BRIGHT, SET_BACKGROUND, SET_COUNT };
+enum { SETTINGS_ROOT, SETTINGS_AUDIO, SETTINGS_VISUAL, SETTINGS_GENERAL, SETTINGS_BETA, SETTINGS_BETA_PROJECTS };
 
+#ifdef WS_BETA_TEST
+#define BETA_PAGE_SIZE 4
+static int beta_page;
+static int beta_general_row(void){return 1+!!WS_BACKGROUND_DATA;}
+static int beta_post_return;
+static int beta_list(BetaProjectRef *refs){
+ return beta_project_list(refs,BETA_MAX_PROJECTS);
+}
+static int beta_post_index(const char *slug){
+ for(int i=0;i<g_nposts;i++)if(!strcmp(g_posts[i].slug,slug))return i;
+ return -1;
+}
+static int beta_page_count(int n){return n>0?(n+BETA_PAGE_SIZE-1)/BETA_PAGE_SIZE:1;}
+static int beta_visible_rows(int n){
+ int pages=beta_page_count(n);
+ if(beta_page>=pages)beta_page=pages-1;
+ if(beta_page<0)beta_page=0;
+ int left=n-beta_page*BETA_PAGE_SIZE;
+ return left>BETA_PAGE_SIZE?BETA_PAGE_SIZE:left>0?left:0;
+}
+static const char *beta_status_label(const BetaState *bs){
+ if(bs->busy)return lang==LANG_PT?"Verificando...":"Checking...";
+ switch(bs->status){
+ case BETA_ACTIVE:return lang==LANG_PT?"Ativo":"Active";
+ case BETA_REVOKED:return lang==LANG_PT?"Revogado":"Revoked";
+ case BETA_EXPIRED:return lang==LANG_PT?"Expirado":"Expired";
+ case BETA_INVALID:return lang==LANG_PT?"Acesso invalido":"Invalid access";
+ case BETA_UNAVAILABLE:return lang==LANG_PT?"Indisponivel":"Unavailable";
+ default:return lang==LANG_PT?"Nao ativado":"Not activated";
+ }
+}
+#endif
+
+#if defined(WS_BETA_TEST) && WS_BACKGROUND_DATA
+static void livearea_check_begin(void){
+    static Post check;
+    memset(&check,0,sizeof(check));
+    snprintf(check.slug,sizeof(check.slug),"livearea-check136");
+    check.ndls=1;
+    Download *d=&check.dls[0];
+    d->type=DL_DATA;d->name="LiveArea diagnostic";d->url="https://wolffs-store-beta.gabrielfwchaves.workers.dev/v1/livearea-check136.zip";
+    d->version="1";d->file="livearea-check136.zip";d->password="";d->size=8388790;
+    snprintf(d->data_root,sizeof(d->data_root),"WolffsStoreLiveAreaCheck136");
+    snprintf(d->data_sha256,sizeof(d->data_sha256),"4b7140b8ad4cc24bb56897a7a56254488c514371248122a08746b237b007d81a");
+    if(ws_vdb_request())return;
+    int id=jobs_add_background(&check,0,"LiveArea diagnostic");
+    if(id<0){toast(lang==LANG_PT?"Teste LiveArea indisponivel.":"LiveArea test unavailable.");return;}
+    settings_open=0;settings_save();sfx("download");go(V_DLS,0);
+}
+#endif
 static int settings_rows(void) {
-    return settings_page == SETTINGS_ROOT || settings_page == SETTINGS_AUDIO ? 3 : 1;
+#ifdef WS_BETA_TEST
+    if(settings_page == SETTINGS_GENERAL) return beta_general_row()+1+!!WS_BACKGROUND_DATA;
+    if(settings_page == SETTINGS_BETA) return 5;
+    if(settings_page == SETTINGS_BETA_PROJECTS){
+        BetaProjectRef refs[BETA_MAX_PROJECTS];int n=beta_list(refs);
+        int visible=beta_visible_rows(n);
+        return visible+(beta_page_count(n)>1?1:0)+(n==0?1:0);
+    }
+#endif
+    if (settings_page == SETTINGS_ROOT || settings_page == SETTINGS_AUDIO) return 3;
+#if WS_BACKGROUND_DATA
+    if (settings_page == SETTINGS_GENERAL) return 2;
+#endif
+    return 1;
 }
 /* Visual and General have independent row lists so future settings can be
  * added without growing the root modal. */
@@ -3187,16 +3404,26 @@ static int settings_option(int row) {
         return audio_rows[row];
     if (settings_page == SETTINGS_VISUAL && row == 0) return SET_BRIGHT;
     if (settings_page == SETTINGS_GENERAL && row == 0) return SET_LANG;
+#if WS_BACKGROUND_DATA
+    if (settings_page == SETTINGS_GENERAL && row == 1) return SET_BACKGROUND;
+#endif
     return -1;
 }
 static void settings_geometry(float *x, float *y, float *w, float *h, float *rh) {
     *w = 624;
     *rh = 58;
-    *h = 148 + settings_rows() * *rh; /* 322 px max: always inside 960x544 */
+#ifdef WS_BETA_TEST
+    if(settings_page==SETTINGS_BETA){*w=760;*rh=58;}
+    if(settings_page==SETTINGS_BETA_PROJECTS){*w=888;*rh=68;}
+#endif
+    *h = 148 + settings_rows() * *rh;
     *x = (SCR_W - *w) / 2;
     *y = (SCR_H - *h) / 2;
 }
 static void open_settings(void) {
+#ifdef WS_BETA_TEST
+    beta_post_return=0;
+#endif
     settings_open = 1;
     settings_page = SETTINGS_ROOT;
     settings_row = settings_root_row = 0;
@@ -3209,6 +3436,10 @@ static void close_settings(void) {
     sfx("back");
 }
 static void settings_back(void) {
+#ifdef WS_BETA_TEST
+    if(settings_page==SETTINGS_BETA_PROJECTS){settings_page=SETTINGS_BETA;settings_row=2;settings_t0=now_s;sfx("back");return;}
+    if(settings_page==SETTINGS_BETA){settings_page=SETTINGS_GENERAL;settings_row=beta_general_row();settings_t0=now_s;sfx("back");return;}
+#endif
     if (settings_page != SETTINGS_ROOT) {
         settings_page = SETTINGS_ROOT;
         settings_row = settings_root_row;
@@ -3229,6 +3460,36 @@ static void settings_change(int dir) {
         }
         return;
     }
+#ifdef WS_BETA_TEST
+#if WS_BACKGROUND_DATA
+    if(settings_page==SETTINGS_GENERAL&&settings_row==beta_general_row()+1){
+        if(dir==0)livearea_check_begin();
+        return;
+    }
+#endif
+    if(settings_page==SETTINGS_GENERAL&&settings_row==beta_general_row()){
+        if(dir==0){settings_page=SETTINGS_BETA;settings_row=0;settings_t0=now_s;sfx("open");}
+        return;
+    }
+    if(settings_page==SETTINGS_BETA){
+        if(dir!=0)return;
+        if(settings_row==0)open_beta_key();
+        else if(settings_row==2){BetaState bs;beta_state(&bs);if(!bs.active){toast(lang==LANG_PT?"Acesso indisponivel":"Access unavailable");return;}beta_page=0;settings_page=SETTINGS_BETA_PROJECTS;settings_row=0;settings_t0=now_s;sfx("open");}
+        else if(settings_row==4)beta_refresh();
+        return;
+    }
+    if(settings_page==SETTINGS_BETA_PROJECTS){
+        BetaProjectRef refs[BETA_MAX_PROJECTS];int n=beta_list(refs),visible=beta_visible_rows(n),pages=beta_page_count(n);
+        if(dir!=0){if(pages>1){beta_page=(beta_page+(dir<0?pages-1:1))%pages;settings_row=0;sfx("tick");}return;}
+        if(settings_row>=visible){if(pages>1){beta_page=(beta_page+1)%pages;settings_row=0;sfx("tick");}return;}
+        int idx=beta_page*BETA_PAGE_SIZE+settings_row;
+        if(idx<0||idx>=n)return;
+        int pi=beta_post_index(refs[idx].slug);
+        if(pi<0){toast(lang==LANG_PT?"Post indisponivel. Sincronize a loja.":"Post unavailable. Sync the store.");return;}
+        BetaProject check;if(!beta_project(refs[idx].slug,&check))return;
+        settings_open=0;beta_post_return=pi+1;sfx("open");go(V_POST,pi);return;
+    }
+#endif
     switch (settings_option(settings_row)) {
     case SET_SFX:
         audio_set_enabled(!audio_enabled());
@@ -3247,6 +3508,11 @@ static void settings_change(int dir) {
         break;
     }
     case SET_LANG: toggle_lang(); break;
+    case SET_BACKGROUND:
+        if(!background_downloads&&ws_vdb_request())return;
+        background_downloads = !background_downloads;
+        sfx("tick");
+        break;
     case SET_BRIGHT:
         if (dir == 0) brightness = brightness >= 100 ? 40 : brightness + 10;
         else brightness += dir * 10;
@@ -3272,18 +3538,26 @@ static void draw_settings(void) {
 
     int category = settings_page == SETTINGS_AUDIO ? S_SET_CAT_AUDIO :
                    settings_page == SETTINGS_VISUAL ? S_SET_CAT_VISUAL : S_SET_CAT_GENERAL;
-    const char *heading = settings_page == SETTINGS_ROOT ? TXT(S_SETTINGS) : TXT(category);
+    const char *heading = settings_page == SETTINGS_BETA_PROJECTS ? (lang==LANG_PT?"Projetos Beta":"Beta Projects") : settings_page == SETTINGS_BETA ? "Beta Testers" : settings_page == SETTINGS_ROOT ? TXT(S_SETTINGS) : TXT(category);
     char t[64];
     snprintf(t, sizeof(t), "%s", heading);
     upper_latin1(t);
     icon8(ICON_GEAR, x + 24, y + 26, 3, col_alpha(C_WHITE, k));
     title_draw_shadow(t, x + 68, y + 32, 2, col_alpha(C_WHITE, k), col_alpha(C_SHADOW, k));
     const char *ver = "Wolff's Store v" WS_VERSION;
-    body_draw(ver, x + w - 24 - body_width(ver), y + 34, col_alpha(C_SOFT, k));
+    if(title_width(t,2)+68+body_width(ver)+48<=w)
+        body_draw(ver, x + w - 24 - body_width(ver), y + 34, col_alpha(C_SOFT, k));
+    else body_draw(ver,x+w-24-body_width(ver),y+54,col_alpha(C_SOFT,k));
     vita2d_draw_rectangle(x + 24, y + 74, w - 48, 4, col_alpha(C_LINE, k));
     const int rows = settings_rows();
+#ifdef WS_BETA_TEST
+    BetaState bs;beta_state(&bs);
+    BetaProjectRef refs[BETA_MAX_PROJECTS];int bn=settings_page==SETTINGS_BETA_PROJECTS?beta_list(refs):0;
+    int bv=settings_page==SETTINGS_BETA_PROJECTS?beta_visible_rows(bn):0;
+    if(settings_row>=rows)settings_row=rows-1;
+#endif
     static const int groups[3] = {S_SET_CAT_AUDIO, S_SET_CAT_VISUAL, S_SET_CAT_GENERAL};
-    static const int options[SET_COUNT] = {S_SET_SFX, S_SET_MUSIC, S_SET_OST, S_SET_LANG, S_SET_BRIGHT};
+    static const int options[SET_COUNT] = {S_SET_SFX, S_SET_MUSIC, S_SET_OST, S_SET_LANG, S_SET_BRIGHT, -1};
     static const char *tracks[] = {"", "Original", "Morning Pixels", "Afternoon Arcade", "Night Shift"};
 
     for (int r = 0; r < rows; ++r) {
@@ -3298,7 +3572,61 @@ static void draw_settings(void) {
         }
         unsigned tc = col_alpha(focus_row ? C_DARK : C_WHITE, k);
         int option = settings_option(r);
-        const char *label = option < 0 ? TXT(groups[r]) : TXT(options[option]);
+#ifdef WS_BETA_TEST
+        if(settings_page==SETTINGS_BETA){
+            const char *label=r==0?(lang==LANG_PT?"Key ativa":"Active Key"):r==1?"Status":r==2?(lang==LANG_PT?"Projetos autorizados":"Authorized projects"):r==3?(lang==LANG_PT?"Logado com:":"Logged in as:"):(lang==LANG_PT?"Atualizar acesso":"Refresh access");
+            body_draw_bold(label,rx+18,ry+15,tc);
+            char value[100]="";
+            if(r==0){
+                if(bs.session_key[0]){
+                    if(strlen(bs.session_key)>14){
+                        char first[33],second[33];snprintf(first,sizeof(first),"%.32s",bs.session_key);snprintf(second,sizeof(second),"%.32s",bs.session_key+32);
+                        body_draw(first,rx+rw-18-body_width(first),ry+6,tc);
+                        body_draw(second,rx+rw-18-body_width(second),ry+26,tc);
+                        continue;
+                    }
+                    snprintf(value,sizeof(value),"%s",bs.session_key);
+                }else snprintf(value,sizeof(value),"%s",bs.active?(lang==LANG_PT?"Sessao restaurada":"Restored session"):(lang==LANG_PT?"Inserir Key":"Enter key"));
+            }else if(r==1)snprintf(value,sizeof(value),"%s",beta_status_label(&bs));
+            else if(r==2){BetaProjectRef list[BETA_MAX_PROJECTS];int n=beta_list(list);snprintf(value,sizeof(value),"%d   >",n);}
+            else if(r==3)snprintf(value,sizeof(value),"%s%s",bs.github[0]?"@":"",bs.github[0]?bs.github:"-");
+            else snprintf(value,sizeof(value),">");
+            body_draw(value,rx+rw-18-body_width(value),ry+15,tc);
+            continue;
+        }
+        if(settings_page==SETTINGS_BETA_PROJECTS){
+            if(r<bv){
+                int idx=beta_page*BETA_PAGE_SIZE+r,pi=beta_post_index(refs[idx].slug);
+                const char *name=pi>=0?g_posts[pi].t[lang].title:refs[idx].slug;
+                char namebuf[256],wrapped[320],*lines[2];
+                snprintf(namebuf,sizeof(namebuf),"%s",name&&*name?name:refs[idx].slug);
+                int nl=wrap_body(namebuf,(int)(rw-80),lines,2,wrapped,sizeof(wrapped));
+                for(int line=0;line<nl;line++)body_draw_bold(lines[line],rx+18,ry+4+line*19,tc);
+                body_draw(refs[idx].version,rx+18,ry+42,tc);
+                body_draw(pi>=0?">":"-",rx+rw-35,ry+20,tc);
+            }else if(bn==0){
+                body_draw(lang==LANG_PT?"Nenhum projeto disponivel":"No projects available",rx+18,ry+15,tc);
+            }else{
+                char page[64];snprintf(page,sizeof(page),lang==LANG_PT?"Pagina %d / %d    < >":"Page %d / %d    < >",beta_page+1,beta_page_count(bn));
+                body_draw_bold(page,rx+18,ry+15,tc);
+            }
+            continue;
+        }
+#if WS_BACKGROUND_DATA
+        if(settings_page==SETTINGS_GENERAL&&r==beta_general_row()+1){
+            body_draw_bold(lang==LANG_PT?"Testar LiveArea (8 MiB)":"Test LiveArea (8 MiB)",rx+18,ry+15,tc);
+            body_draw(">",rx+rw-35,ry+15,tc);continue;
+        }
+#endif
+        if(settings_page==SETTINGS_GENERAL&&r==beta_general_row()){
+            body_draw_bold("Beta Testers",rx+18,ry+15,tc);
+            body_draw(">",rx+rw-35,ry+15,tc);
+            continue;
+        }
+#endif
+        const char *label = option < 0 ? TXT(groups[r]) :
+                            option == SET_BACKGROUND ? (lang == LANG_PT ? "Downloads em segundo plano" : "Background downloads") :
+                            TXT(options[option]);
         body_draw_bold(label, rx + 18, ry + 15, tc);
 
         float vx = rx + rw - 19;
@@ -3322,6 +3650,7 @@ static void draw_settings(void) {
             const char *value = option == SET_SFX ? TXT(audio_enabled() ? S_ON : S_OFF) :
                                 option == SET_MUSIC ? TXT(audio_music() ? S_ON : S_OFF) :
                                 option == SET_OST ? (audio_ost_mode() == 0 ? TXT(S_AUTO_OST) : tracks[audio_ost_mode()]) :
+                                option == SET_BACKGROUND ? TXT(background_downloads ? S_ON : S_OFF) :
                                 (lang == LANG_EN ? "English" : "Portugu\xeas (BR)");
             char up[48];
             snprintf(up, sizeof(up), "%s", value);
@@ -3336,7 +3665,7 @@ static void draw_settings(void) {
     }
     float fy = y + 98 + rows * rh;
     vita2d_draw_rectangle(x + 24, fy, w - 48, 4, col_alpha(C_LINE, k));
-    const char *hint = settings_page == SETTINGS_ROOT ?
+    const char *hint = settings_page == SETTINGS_BETA || settings_page == SETTINGS_BETA_PROJECTS ? (lang==LANG_PT?"X Selecionar":"X Select") : settings_page == SETTINGS_ROOT ?
                         (lang == LANG_PT ? "X abre submenu" : "X opens submenu") : TXT(S_SET_HINT);
     body_draw(hint, x + 32, fy + 18, col_alpha(C_SOFT, k));
     float cx = x + w - 126;
@@ -3453,6 +3782,165 @@ static void draw_video(void) {
 /* ---------------------------------------------------------------- teclado do Vita (pesquisa) */
 
 static SceWChar16 ime_title[32], ime_init[128], ime_buf[128];
+#ifdef WS_BETA_TEST
+static int ime_beta;
+static int report_ime_field;
+static SceWChar16 report_ime_initial[513],report_ime_input[513];
+static const char *report_categories[]={"Crash / Bug","Performance","Graphics","Audio","Controls","Other"};
+static const int report_top[]={80,121,162,228,269,330,390},report_height[]={37,37,62,37,57,56,40};
+static int report_nonempty(const char *s){for(;*s;s++)if((unsigned char)*s>32)return 1;return 0;}
+static void report_close(void){
+ BetaReportResult rs;beta_report_result(&rs);if(rs.busy)return;
+ report_open=0;report_attach_open=0;report_selected=0;beta_report_reset();memset(report_title,0,sizeof(report_title));memset(report_description,0,sizeof(report_description));sfx("back");
+}
+static void report_begin(void){
+ if(view!=V_POST||view_post<0||view_post>=g_nposts)return;
+ BetaProject bp;BetaState bs;beta_state(&bs);
+ if(!bs.active||!beta_project(g_posts[view_post].slug,&bp)||!bp.report){toast("Report unavailable");return;}
+ beta_report_reset();report_open=1;report_row=0;report_category=0;report_consent=0;report_system=0;report_mapped=bp;report_selected=0;report_attach_open=0;
+ snprintf(report_slug,sizeof(report_slug),"%s",bp.slug);snprintf(report_version,sizeof(report_version),"%s",bp.version);
+ snprintf(report_name,sizeof(report_name),"%s",g_posts[view_post].t[lang].title);
+ snprintf(report_user,sizeof(report_user),"%s",bs.github);
+ report_title[0]=report_description[0]=report_notice[0]=0;sfx("open");
+}
+static void open_report_ime(int field){
+ if(ime_open)return;
+ const char *t=field==1?"Report title":"Report description";
+ const char *value=field==1?report_title:report_description;
+ int max=field==1?120:512;
+ memset(ime_title,0,sizeof(ime_title));for(int i=0;t[i]&&i<31;i++)ime_title[i]=(unsigned char)t[i];
+ memset(report_ime_initial,0,sizeof(report_ime_initial));memset(report_ime_input,0,sizeof(report_ime_input));
+ for(int i=0;value[i]&&i<max;i++)report_ime_initial[i]=(unsigned char)value[i];
+ SceImeDialogParam p;sceImeDialogParamInit(&p);
+ p.supportedLanguages=SCE_IME_LANGUAGE_ENGLISH|SCE_IME_LANGUAGE_PORTUGUESE;p.languagesForced=SCE_FALSE;p.type=SCE_IME_TYPE_DEFAULT;
+ p.option=SCE_IME_OPTION_NO_AUTO_CAPITALIZATION;p.dialogMode=SCE_IME_DIALOG_DIALOG_MODE_WITH_CANCEL;
+ p.textBoxMode=SCE_IME_DIALOG_TEXTBOX_MODE_WITH_CLEAR;p.title=ime_title;p.maxTextLength=max;p.initialText=report_ime_initial;p.inputTextBuffer=report_ime_input;p.enterLabel=SCE_IME_ENTER_LABEL_SEARCH;
+ if(sceImeDialogInit(&p)>=0){report_ime_field=field;ime_open=1;sfx("open");}
+ else snprintf(report_notice,sizeof(report_notice),"Keyboard unavailable");
+}
+static void report_select(int dir){
+ BetaReportResult rs;beta_report_result(&rs);
+ if(rs.busy)return;
+ if(rs.issue){report_close();return;}
+ if(report_row==0){report_category=(report_category+(dir<0?5:1))%6;sfx("tick");return;}
+ if(dir)return;
+ if(report_row==1||report_row==2){open_report_ime(report_row);return;}
+ if(report_row==3){report_system=!report_system;sfx("tick");return;}
+ if(report_row==4){
+  report_attach_open=1;report_attach_row=0;report_attach_page=0;
+  for(int j=0;j<report_mapped.attachment_count;j++){
+   SceIoStat st;report_sizes[j]=(sceIoGetstat(report_mapped.attachment_paths[j],&st)>=0&&SCE_S_ISREG(st.st_mode))?st.st_size:-1;
+   if(report_sizes[j]<=0)report_selected&=~(1u<<j);
+  }
+  return;
+ }
+ if(report_row==5){report_consent=!report_consent;sfx("tick");return;}
+ if(report_row==6){
+  if(!report_nonempty(report_title)||!report_nonempty(report_description)){snprintf(report_notice,sizeof(report_notice),"%s",lang==LANG_PT?"Preencha titulo e descricao.":"Enter title and description.");return;}
+  if(!report_consent){snprintf(report_notice,sizeof(report_notice),"%s",lang==LANG_PT?"Autorize a publicacao do relato.":"Confirm public issue submission.");return;}
+  report_notice[0]=0;if(!beta_report_submit(report_slug,report_version,report_categories[report_category],report_title,report_description,report_system,&report_mapped,report_selected))snprintf(report_notice,sizeof(report_notice),"Report unavailable; refresh access");
+ }
+}
+static int report_attachment_count(void){int n=0;for(int i=0;i<report_mapped.attachment_count;i++)if(report_selected&(1u<<i))n++;return n;}
+static void report_attach_toggle(int i){
+ if(i<0||i>=report_mapped.attachment_count)return;
+ if(report_selected&(1u<<i)){report_selected&=~(1u<<i);return;}
+ SceIoStat st;const char *path=report_mapped.attachment_paths[i];
+ if(sceIoGetstat(path,&st)<0||!SCE_S_ISREG(st.st_mode)||st.st_size<=0){snprintf(report_notice,sizeof(report_notice),"File unavailable");return;}
+ if(strstr(path,".psp2dmp")&&st.st_size>BETA_ATTACHMENT_LIMIT){snprintf(report_notice,sizeof(report_notice),"Dump exceeds 2 MiB");return;}
+ report_selected|=1u<<i;report_notice[0]=0;sfx("tick");
+}
+static void draw_report_attachments(float x,float y,float w){
+ title_draw("PRIVATE ATTACHMENTS",x+24,y+18,2,C_WHITE);
+ body_draw("Select mapped diagnostics only. Files go privately to DEV.",x+24,y+53,C_MUTED);
+ body_draw("Logs/dumps can contain personal data. Select only if you agree.",x+24,y+78,C_MUTED);
+ if(!report_mapped.attachment_count)body_draw("No files mapped for this project.",x+24,y+130,C_WHITE);
+ int start=report_attach_page*5;
+ for(int i=start;i<report_mapped.attachment_count&&i<start+5;i++){
+  float yy=y+116+(i-start)*56;unsigned fg=i==report_attach_row?C_DARK:C_WHITE;
+  vita2d_draw_rectangle(x+24,yy,w-48,52,i==report_attach_row?C_WHITE:C_DARK);
+  const char *path=report_mapped.attachment_paths[i];char label[300],sz[32];
+  if(report_sizes[i]<=0)snprintf(sz,sizeof(sz),"Unavailable");
+  else fmt_size(report_sizes[i],sz,sizeof(sz));
+  snprintf(label,sizeof(label),"%s %s  (%s)",report_selected&(1u<<i)?"[X]":"[ ]",path,sz);
+  char buf[300],*lines[2];int n=wrap_body(label,(int)w-74,lines,2,buf,sizeof(buf));
+  for(int j=0;j<n;j++)body_draw(lines[j],x+35,yy+5+j*20,fg);
+ }
+ char footer[120];snprintf(footer,sizeof(footer),"%d selected | Page %d/%d | Max 2 MiB total",report_attachment_count(),report_attach_page+1,(report_mapped.attachment_count+4)/5? (report_mapped.attachment_count+4)/5:1);
+ body_draw(footer,x+24,y+412,C_WHITE);
+ body_draw(report_notice[0]?report_notice:"X Select    O Back    L/R Page",x+24,y+444,C_SOFT);
+ title_draw("BACK",x+w-125,y+466,2,C_WHITE);
+}
+static void draw_report(void){
+ if(!report_open)return;
+ BetaReportResult rs;beta_report_result(&rs);
+ const float x=42,y=22,w=876,h=500;
+ vita2d_draw_rectangle(0,0,SCR_W,SCR_H,RGBA8(0,0,0,0xE5));halo_draw(x-12,y-12,w+24,h+24,0,1);
+ vita2d_draw_rectangle(x,y,w,h,C_PANEL);frame_rect(x,y,w,h,4,C_WHITE);
+ if(report_attach_open){draw_report_attachments(x,y,w);return;}
+ title_draw("REPORT ISSUE",x+24,y+18,2,C_WHITE);
+ char info[230];snprintf(info,sizeof(info),"%s / %s",report_name,report_version);
+ while(strlen(info)>4&&body_width(info)>w-48){size_t n=strlen(info);info[n-4]='.';info[n-3]='.';info[n-2]='.';info[n-1]=0;}
+ body_draw(info,x+24,y+47,C_MUTED);
+ vita2d_draw_rectangle(x+24,y+74,w-48,3,C_LINE);
+ if(rs.issue){
+  char result[96];snprintf(result,sizeof(result),"Issue #%d",rs.issue);
+  title_draw(lang==LANG_PT?"RELATO ENVIADO":"REPORT SENT",x+32,y+122,2,C_WHITE);
+  body_draw(result,x+32,y+166,C_WHITE);
+  body_draw(lang==LANG_PT?"A equipe podera acompanhar a Issue no GitHub.":"The development team can follow the issue on GitHub.",x+32,y+210,C_MUTED);
+  body_draw("X / O",x+32,y+420,C_SOFT);return;
+ }
+ for(int i=0;i<7;i++){
+  float ry=y+report_top[i];unsigned fg=i==report_row?C_DARK:C_WHITE;
+  vita2d_draw_rectangle(x+24,ry,w-48,report_height[i],i==report_row?C_WHITE:C_DARK);
+  if(i==0){
+   body_draw_bold(lang==LANG_PT?"Categoria":"Category",x+36,ry+10,fg);
+   body_draw(report_categories[report_category],x+w-48-body_width(report_categories[report_category]),ry+10,fg);
+  }else if(i==1||i==2){
+   const char *label=i==1?(lang==LANG_PT?"Titulo":"Title"):(lang==LANG_PT?"Descricao":"Description");
+   const char *val=i==1?report_title:report_description;
+   body_draw_bold(label,x+36,ry+5,fg);
+   if(!val[0])val=lang==LANG_PT?"X para editar":"X to edit";
+   char buf[640],*lines[3];int count=wrap_body(val,(int)w-220,lines,i==1?1:2,buf,sizeof(buf));
+   for(int j=0;j<count;j++)body_draw(lines[j],x+190,ry+6+22*j,fg);
+  }else if(i==3)body_draw(report_system?(lang==LANG_PT?"[X] Incluir versao da Store":"[X] Include Store version"):(lang==LANG_PT?"[ ] Incluir versao da Store":"[ ] Include Store version"),x+36,ry+10,fg);
+  else if(i==4){
+   char label[100];snprintf(label,sizeof(label),"Private attachments: %d / %d",report_attachment_count(),report_mapped.attachment_count);
+   body_draw(label,x+36,ry+5,fg);body_draw("X: select mapped logs / dumps",x+36,ry+29,fg);
+  }else if(i==5){
+   body_draw(report_consent?(lang==LANG_PT?"[X] Autorizar Issue publica":"[X] Confirm public GitHub issue"):(lang==LANG_PT?"[ ] Autorizar Issue publica":"[ ] Confirm public GitHub issue"),x+36,ry+5,fg);
+   body_draw(lang==LANG_PT?"Nao inclua senhas ou dados pessoais.":"Do not include passwords or personal information.",x+36,ry+29,fg);
+  }else title_draw(lang==LANG_PT?"ENVIAR REPORT":"SEND REPORT",x+36,ry+13,2,fg);
+ }
+ snprintf(info,sizeof(info),lang==LANG_PT?"Logado como @%s | Anexos privados: %d":"Reporting as @%s | Private attachments: %d",report_user,report_attachment_count());
+ body_draw(info,x+24,y+436,C_SOFT);
+ const char *status=rs.busy?(lang==LANG_PT?"Enviando...":"Sending..."):report_notice[0]?report_notice:rs.done?rs.message:"X Select    O Back";
+ body_draw(status,x+24,y+466,C_SOFT);
+}
+static void report_touch(float x,float y){
+ BetaReportResult rs;beta_report_result(&rs);if(rs.busy)return;
+ if(rs.issue){report_close();return;}
+ if(report_attach_open){
+  if(y>=22+462){report_attach_open=0;return;}
+  int idx=(int)((y-22-116)/56)+report_attach_page*5;
+  if(x>=42&&x<=918&&y>=22+116&&y<22+396){report_attach_row=idx;report_attach_toggle(idx);}
+  return;
+ }
+ if(x<42||x>918||y<22||y>522){report_close();return;}
+ for(int i=0;i<7;i++)if(y>=22+report_top[i]&&y<22+report_top[i]+report_height[i]){report_row=i;report_select(0);break;}
+}
+static void open_beta_key(void){
+    if(ime_open)return;
+    const char *t="Key (XXXX-XXXX-XXXX)";int i=0;for(;t[i];i++)ime_title[i]=(unsigned char)t[i];ime_title[i]=0;
+    memset(ime_init,0,sizeof(ime_init));memset(ime_buf,0,sizeof(ime_buf));
+    SceImeDialogParam p;sceImeDialogParamInit(&p);
+    p.supportedLanguages=SCE_IME_LANGUAGE_ENGLISH;p.languagesForced=SCE_FALSE;p.type=SCE_IME_TYPE_DEFAULT;
+    p.option=SCE_IME_OPTION_NO_AUTO_CAPITALIZATION;p.dialogMode=SCE_IME_DIALOG_DIALOG_MODE_WITH_CANCEL;
+    p.textBoxMode=SCE_IME_DIALOG_TEXTBOX_MODE_WITH_CLEAR;p.title=ime_title;p.maxTextLength=64;p.initialText=ime_init;p.inputTextBuffer=ime_buf;
+    p.enterLabel=SCE_IME_ENTER_LABEL_SEARCH;
+    if(sceImeDialogInit(&p)>=0){ime_beta=1;ime_open=1;sfx("open");}
+}
+#endif
 
 static void open_search(void) {
     if (ime_open) return;
@@ -3488,6 +3976,23 @@ static void poll_ime(void) {
     SceImeDialogResult r;
     memset(&r, 0, sizeof(r));
     sceImeDialogGetResult(&r);
+#ifdef WS_BETA_TEST
+    if(report_ime_field){
+        if(r.button==SCE_IME_DIALOG_BUTTON_ENTER){
+            char *dest=report_ime_field==1?report_title:report_description;int max=report_ime_field==1?120:512;
+            int i=0;for(;i<max&&report_ime_input[i];i++)dest[i]=report_ime_input[i]<256?(char)report_ime_input[i]:'?';dest[i]=0;report_notice[0]=0;
+        }
+        sceImeDialogTerm();ime_open=0;report_ime_field=0;memset(report_ime_input,0,sizeof(report_ime_input));memset(report_ime_initial,0,sizeof(report_ime_initial));return;
+    }
+    if(ime_beta){
+        char key[65]={0};
+        if(r.button==SCE_IME_DIALOG_BUTTON_ENTER){
+            int i=0;for(;ime_buf[i]&&i<64;i++)key[i]=ime_buf[i]<128?(char)ime_buf[i]:'?';
+            beta_activate(key);
+        }
+        sceImeDialogTerm();ime_open=0;ime_beta=0;memset(key,0,sizeof(key));memset(ime_buf,0,sizeof(ime_buf));return;
+    }
+#endif
     if (r.button == SCE_IME_DIALOG_BUTTON_ENTER) {
         int i = 0;
         for (; ime_buf[i] && i < (int)sizeof(search_q) - 1; i++) search_q[i] = ime_buf[i] < 256 ? (char)ime_buf[i] : '?';
@@ -3516,6 +4021,15 @@ static void activate(int it) {
     pressed_item = it;
     pressed_t0 = now_s;
     switch (x->act) {
+#ifdef WS_BETA_TEST
+    case A_BETA_REPORT: report_begin(); break;
+    case A_BETA_DL:
+        if(view==V_POST&&view_post>=0&&view_post<g_nposts){
+            int id=jobs_add_beta(g_posts[view_post].slug,x->arg);
+            toast(id>=0?(lang==LANG_PT?"Adicionado a fila":"Added to queue"):(lang==LANG_PT?"Acesso indisponivel":"Access unavailable"));
+        }
+        break;
+#endif
     case A_START: start_intro(); break;
     case A_SYNC: start_sync(1); break;
     case A_DLS:
@@ -3585,6 +4099,13 @@ static void activate(int it) {
     case A_DL: {
         if (view != V_POST || view_post < 0) break;
         Post *p = &g_posts[view_post];
+        if (background_downloads && ws_bg_supported(&p->dls[x->arg])) {
+            data_choice_post = view_post;
+            data_choice_dl = x->arg;
+            data_choice_row = 0;
+            sfx("open");
+            break;
+        }
         Job *j = jobs_find(p->slug, x->arg);
         if (j && j->state < J_DONE) { /* já está baixando: mostra a fila */
             sfx("open");
@@ -3612,6 +4133,15 @@ static void activate(int it) {
         if (jobs_add(p, x->arg,
                      project && project[0] ? project : p->dls[x->arg].name, 0) >= 0)
             sfx("download");
+        break;
+    }
+    case A_INSTALL_READY:
+        if(jobs_install_downloaded(x->arg)>=0){sfx("download");rebuild();}else sfx("back");
+        break;
+    case A_PAUSE: {
+        int r=jobs_toggle_pause(x->arg);
+        if(r>=0)sfx("tick");
+        else {char msg[192],latin[192];ws_bg_format_error(msg,sizeof(msg),r,0);utf8_to_latin1(msg,latin,sizeof(latin));toast(latin);}
         break;
     }
     case A_CANCEL:
@@ -3729,7 +4259,7 @@ static void activate(int it) {
     case A_CAT_FILTER: {
         if (view != V_CAT || view_cat < 0 || view_cat >= CAT_COUNT) break;
         int selected = x->arg;
-        if (selected < -1 || selected >= cat_section_count(view_cat)) break;
+        if (selected < -1 || selected >= cat_section_count(view_cat)+cat_has_beta_filter(view_cat)) break;
         cat_filter[view_cat] = selected;
         sfx("tick");
         rebuild();
@@ -3742,7 +4272,11 @@ static void activate(int it) {
     case A_HOME:
         go(V_HOME, 0);
         break;
-    case A_BACK: {
+    case A_BACK:
+#ifdef WS_BETA_TEST
+        if(view==V_POST&&beta_post_return==view_post+1){beta_post_return=0;settings_open=1;settings_page=SETTINGS_BETA_PROJECTS;settings_row=0;settings_t0=now_s;sfx("back");break;}
+#endif
+    {
         if (view == V_DLS || view == V_SEARCH) {
             sfx("back");
             if (dls_from == V_POST && dls_from_arg >= 0 && dls_from_arg < g_nposts) go(V_POST, dls_from_arg);
@@ -4133,16 +4667,27 @@ static void make_mosaic(void) {
 }
 
 static void free_covers(void) {
-    for (int i = 0; i < MAX_POSTS; i++)
+    for (int i = 0; i < MAX_POSTS; i++) {
+        if(download_icon_tex[i]){vita2d_free_texture(download_icon_tex[i]);download_icon_tex[i]=NULL;}
         if (cover_tex[i]) {
             vita2d_free_texture(cover_tex[i]);
             cover_tex[i] = NULL;
         }
+    }
 }
 
 static void load_covers(void) {
-    for (int i = 0; i < g_nposts; i++)
+    for (int i = 0; i < g_nposts; i++) {
         if (g_posts[i].cover) cover_tex[i] = load_image(g_posts[i].cover_url, g_posts[i].slug, "cover.wrt", g_posts[i].pixel);
+        if(g_posts[i].download_icon_url){
+            char path[256];store_cache_path(g_posts[i].download_icon_url,path,sizeof(path));
+            if(fs_exists(path))download_icon_tex[i]=vita2d_load_PNG_file(path);
+        }
+        if(!download_icon_tex[i]){
+            char path[160];snprintf(path,sizeof(path),"app0:data/download-icons/%s.png",g_posts[i].slug);
+            if(fs_exists(path))download_icon_tex[i]=vita2d_load_PNG_file(path);
+        }
+    }
 }
 
 /* ================================================================ loja: sync, fila e auto-atualização */
@@ -4177,6 +4722,10 @@ static int copy_new_updater_file(const char *relative, const char *dst) {
 static int updater_cleanup_owned(const char *id);
 
 static void launch_updater(void) {
+#if WS_BACKGROUND_TEST
+    toast("Atualizacao da loja desativada nesta versao de teste.");
+    return;
+#endif
     /* Prepare the updater from the downloaded VPK; keep its registered
      * LiveArea title installed to avoid a forced SceShell transition. */
     fs_rm_rf(WS_PKG_UPD);
@@ -4244,6 +4793,9 @@ static void launch_updater(void) {
 }
 
 static void maybe_self_update(void) {
+#if WS_BACKGROUND_TEST
+    return; /* the isolated local test must not install a public Store update */
+#endif
     if (upd_job >= 0 || upd_skipped || !app_rel.url[0] || !app_rel.version[0]) return;
     if (version_cmp(WS_VERSION, app_rel.version) >= 0) return;
     upd_job = jobs_add_self(&app_rel);
@@ -4397,6 +4949,7 @@ static void tick_store(void) {
             }
             char t[256];
             if (j->state == J_DONE) {
+                if(j->background&&j->bg_fileonly==LP_DATA_VPK_FILE){sfx("complete");snprintf(t,sizeof(t),"%s: %s",j->name,lang==LANG_PT?"download concluído, pronto para instalar":"download complete, ready to install");toast(t);continue;}
                 /* guarda o que foi instalado e em qual versão */
                 int kind = j->kind == JK_TRANS ? DL_TRANS : j->kind == JK_APP_FILES ? DL_APP_FILES
                          : j->kind == JK_TAI_PLUGIN ? DL_TAI_PLUGIN
@@ -4405,7 +4958,7 @@ static void tick_store(void) {
                 char path[192];
                 if (kind == DL_TRANS) snprintf(path, sizeof(path), "ux0:rePatch/%s", j->tids[0]);
                 else snprintf(path, sizeof(path), "%s", j->msg);
-                reg_set(j->slug, j->dl, kind, j->version, j->name, path);
+                if(!j->background||j->dl>=0)reg_set(j->slug, j->dl, kind, j->version, j->name, path);
                 sfx("complete");
                 if (j->kind == JK_TAI_PLUGIN)
                     snprintf(t,sizeof(t),"%s: %s",j->name,
@@ -4568,6 +5121,21 @@ static void draw_translation_action(float x, float y, float w, const char *label
     title_draw(label, x + (w - tw) / 2, y + 16, 2, ink);
 }
 
+static void draw_vdb_notice(void){
+ if(!vdb_modal)return;const float x=100,y=116,w=760,h=324;
+ vita2d_draw_rectangle(0,0,SCR_W,SCR_H,RGBA8(0,0,0,0xE5));halo_draw(x-16,y-16,w+32,h+32,0,1);vita2d_draw_rectangle(x,y,w,h,C_PANEL);frame_rect(x,y,w,h,4,C_WHITE);
+ const char*heading=vdb_modal==2?(lang==LANG_PT?"REINICIAR VITA":"RESTART VITA"):vdb_modal==3?(lang==LANG_PT?"NAO FOI POSSIVEL CONCLUIR":"COULD NOT COMPLETE"):(lang==LANG_PT?"PLUGIN INCOMPATIVEL":"INCOMPATIBLE PLUGIN");
+ title_draw(heading,x+(w-title_width(heading,2))/2,y+24,2,C_WHITE);vita2d_draw_rectangle(x+28,y+70,w-56,4,C_LINE);
+ const char*lines[3];
+ if(vdb_modal==1){lines[0]=lang==LANG_PT?"vdb_daemon.suprx está habilitado no config.txt.":"vdb_daemon.suprx is enabled in config.txt.";lines[1]=lang==LANG_PT?"Ele é incompatível com o LiveAreaPlus.":"It conflicts with LiveAreaPlus.";lines[2]=lang==LANG_PT?"Desative e reinicie. OK fecha sem ativar.":"Disable and restart. OK closes without enabling.";}
+ else if(vdb_modal==2){lines[0]=lang==LANG_PT?"Há alterações pendentes no config.txt.":"There are pending config.txt changes.";lines[1]=lang==LANG_PT?"Reinicie o Vita para aplicá-las.":"Restart the Vita to apply them.";lines[2]=lang==LANG_PT?"Downloads em segundo plano continuam desativados.":"Background downloads remain disabled.";}
+ else if(vdb_disable_failed==2){lines[0]=lang==LANG_PT?"Não foi possível reiniciar o Vita.":"Could not restart the Vita.";lines[1]=lang==LANG_PT?"Reinicie pelo menu do sistema.":"Restart using the system menu.";lines[2]="";}
+ else{lines[0]=lang==LANG_PT?"Não foi possível verificar ou alterar o config.":"Could not check or change the config.";lines[1]=vdb_disable_failed?(lang==LANG_PT?"Confira config e backups antes de reiniciar.":"Check config and backups before restarting."):(lang==LANG_PT?"Nenhuma tarefa em segundo plano foi iniciada.":"No background task was started.");lines[2]="";}
+ for(int i=0;i<3;++i){char text[256];utf8_to_latin1(lines[i],text,sizeof(text));body_draw(text,x+28,y+102+i*40,i==0?C_WHITE:C_MUTED);}
+ if(vdb_modal==3){char code[48];snprintf(code,sizeof(code),"%08X",(unsigned)vdb_error);body_draw(code,x+28,y+182,C_PROGRESS_LOW);draw_translation_action(324,358,312,"OK",1,0);}
+ else{const char*first=vdb_modal==2?(lang==LANG_PT?"REINICIAR":"RESTART"):(lang==LANG_PT?"DESATIVAR":"DISABLE");const char*second=vdb_modal==2?(lang==LANG_PT?"DEPOIS":"LATER"):"OK";draw_translation_action(132,358,328,first,vdb_row==0,0);draw_translation_action(500,358,328,second,vdb_row==1,0);}
+}
+
 static void draw_translation_confirm(void) {
     if (trans_confirm_post < 0) return;
     const float x = 100, y = 64, w = 760, h = 410;
@@ -4672,6 +5240,33 @@ static void draw_plugin_advice(void) {
     draw_translation_action(x + 400, y + 316, 328, TXT(S_TRANS_CANCEL), 0, 0);
 }
 
+static void draw_data_choice(void) {
+    if (data_choice_post < 0) return;
+    const float x = 150, y = 118, w = 660, h = 308;
+    vita2d_draw_rectangle(0, 0, SCR_W, SCR_H, RGBA8(0, 0, 0, 0xE5));
+    halo_draw(x - 16, y - 16, w + 32, h + 32, 0, 1);
+    vita2d_draw_rectangle(x, y, w, h, C_PANEL);
+    frame_rect(x, y, w, h, 4, C_WHITE);
+    const char *heading = lang == LANG_PT ? "COMO BAIXAR?" : "HOW TO DOWNLOAD?";
+    title_draw(heading, x + (w - title_width(heading, 2)) / 2, y + 26, 2, C_WHITE);
+    body_draw(lang == LANG_PT ? "Escolha onde o download deve continuar." :
+                                "Choose where the download should continue.", x + 34, y + 82, C_MUTED);
+    const char *labels[2] = {lang == LANG_PT ? "NA LOJA" : "IN STORE",
+                             lang == LANG_PT ? "SEGUNDO PLANO" : "IN BACKGROUND"};
+    for (int i = 0; i < 2; ++i) {
+        WsDownloadChoiceRect hit=ws_download_choice_rect(i);float bx=hit.x,by=hit.y;
+        unsigned bg = i == data_choice_row ? C_WHITE : C_DARK;
+        unsigned fg = i == data_choice_row ? C_DARK : C_WHITE;
+        vita2d_draw_rectangle(bx, by, hit.w, hit.h, bg);
+        frame_rect(bx, by, hit.w, hit.h, 4, C_WHITE);
+        title_draw(labels[i], bx + (286 - title_width(labels[i], 2)) / 2, by + 27, 2, fg);
+    }
+    body_draw(lang == LANG_PT ? "Atualizou? Reinicie o Vita antes da LiveArea." :
+                                "Updated? Restart before using LiveArea.",x+34,y+218,C_MUTED);
+    const Download *choice=&g_posts[data_choice_post].dls[data_choice_dl];
+    body_draw(choice->type==DL_VPK?(lang==LANG_PT?"Após baixar, instale pela tela Downloads.":"After downloading, install from Downloads."):(lang==LANG_PT?"X confirma   O cancela":"X confirms   O cancels"),x+34,y+244,C_SOFT);
+}
+
 /* Patch notes are a one-time modal AFTER the welcome animation. */
 static void draw_update_notes(void) {
     if (!update_notes_visible) return;
@@ -4691,6 +5286,16 @@ static void draw_update_notes(void) {
     body_draw(line, x + (w - body_width(line)) / 2, y + 79, col_alpha(C_GOLD, p));
     vita2d_draw_rectangle(x + 32, y + 111, w - 64, 4, col_alpha(C_LINE, p));
     /* Concise, user-visible update notes MUST change with every release. */
+#if WS_BACKGROUND_DATA
+    static const char *pt[] = {
+        "Downloads opcionais em segundo plano na LiveArea.",
+        "VPKs e ZIPs compatíveis; método Na Loja mantido.",
+        "Aviso de conflito com vdb_daemon e reinício."};
+    static const char *en[] = {
+        "Optional background downloads through LiveArea.",
+        "Supported VPKs and ZIPs; In Store is unchanged.",
+        "vdb_daemon conflict warning and restart option."};
+#else
     static const char *pt[] = {
         "RE4: MediaFire como servidor prioritario.",
         "Troca de servidor se o primeiro falhar.",
@@ -4699,6 +5304,7 @@ static void draw_update_notes(void) {
         "RE4: MediaFire as the primary server.",
         "Automatic fallback if the first server fails.",
         "SHA-256 verification retained for every part."};
+#endif
     for (int i = 0; i < 3; i++) {
         utf8_to_latin1(lang == LANG_PT ? pt[i] : en[i], details[i], sizeof(details[i]));
         body_draw(details[i], x + 40, y + 138 + i * 52, col_alpha(C_WHITE, p));
@@ -4731,6 +5337,7 @@ int main(void) {
         SCE_GXM_TEXTURE_FILTER_POINT, SCE_GXM_TEXTURE_FILTER_POINT);
     audio_init();
     settings_load();
+    jobs_set_language(lang);
     reg_load();
     sceSysmoduleLoadModule(SCE_SYSMODULE_IME);
     SceCommonDialogConfigParam cdc;
@@ -4778,6 +5385,9 @@ int main(void) {
     fs_rm_rf(WS_PKG_SELF);
     fs_rm_rf(WS_PKG_UPD);
     jobs_init();
+#ifdef WS_BETA_TEST
+    beta_init();
+#endif
     start_sync(0);
 
     double t_start = clock_s();
@@ -4837,8 +5447,37 @@ int main(void) {
         } else if (update_notes_visible) {
             if (down & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE | SCE_CTRL_START))
                 close_update_notes();
+        } else if (vdb_modal) {
+            if(vdb_modal!=3){if(down&(SCE_CTRL_LEFT|SCE_CTRL_UP))vdb_row=0;if(down&(SCE_CTRL_RIGHT|SCE_CTRL_DOWN))vdb_row=1;}
+            if((down&SCE_CTRL_CROSS)&&now_s-vdb_opened>=0.15)ws_vdb_select(vdb_modal==3?0:vdb_row);
+            else if(down&SCE_CTRL_CIRCLE)ws_vdb_select(1);
         } else if (ime_open) {
             /* o teclado do sistema cuida da entrada */
+#ifdef WS_BETA_TEST
+        } else if(report_open){
+            BetaReportResult rs;beta_report_result(&rs);
+            if(report_attach_open){
+                int n=report_mapped.attachment_count;
+                if(down&SCE_CTRL_CIRCLE){report_attach_open=0;report_notice[0]=0;}
+                else if(down&SCE_CTRL_CROSS)report_attach_toggle(report_attach_row);
+                else if(n>0){
+                    if(down&SCE_CTRL_UP)report_attach_row=(report_attach_row+n-1)%n;
+                    if(down&SCE_CTRL_DOWN)report_attach_row=(report_attach_row+1)%n;
+                    if(down&SCE_CTRL_LTRIGGER)report_attach_row=(report_attach_row+ n-5%n)%n;
+                    if(down&SCE_CTRL_RTRIGGER)report_attach_row=(report_attach_row+5)%n;
+                    report_attach_page=report_attach_row/5;
+                }
+            }else if(!rs.busy){
+                if(down&SCE_CTRL_CIRCLE)report_close();
+                else if(down&SCE_CTRL_CROSS)report_select(0);
+                else if(!rs.issue){
+                    if(down&SCE_CTRL_UP){report_row=(report_row+6)%7;sfx("hover");}
+                    if(down&SCE_CTRL_DOWN){report_row=(report_row+1)%7;sfx("hover");}
+                    if(down&SCE_CTRL_LEFT)report_select(-1);
+                    if(down&SCE_CTRL_RIGHT)report_select(1);
+                }
+            }
+#endif
         } else if (vid_open) {
             if (down & SCE_CTRL_CIRCLE) close_video();
             if (down & SCE_CTRL_CROSS) video_toggle_pause();
@@ -4849,6 +5488,11 @@ int main(void) {
             if (down & SCE_CTRL_RIGHT && snd_row < 1) { snd_row = 1; sfx("hover"); }
             if (down & SCE_CTRL_CROSS) snd_menu_toggle(snd_row);
             if (down & (SCE_CTRL_CIRCLE | SCE_CTRL_UP)) { snd_menu = 0; sfx("back"); }
+        } else if (data_choice_post >= 0) {
+            if (down & (SCE_CTRL_LEFT | SCE_CTRL_UP)) { data_choice_row = 0; sfx("hover"); }
+            if (down & (SCE_CTRL_RIGHT | SCE_CTRL_DOWN)) { data_choice_row = 1; sfx("hover"); }
+            if (down & SCE_CTRL_CROSS) close_data_choice(1);
+            else if (down & SCE_CTRL_CIRCLE) close_data_choice(0);
         } else if (plugin_advice_post >= 0) {
             if (down & SCE_CTRL_CIRCLE) close_plugin_advice(0);
             else if (down & SCE_CTRL_CROSS) close_plugin_advice(1);
@@ -4939,11 +5583,13 @@ int main(void) {
                 t_y0 = ty;
                 t_cam0 = cam_target;
                 t_t0 = now_s;
+                data_choice_touch=data_choice_post>=0?ws_download_choice_hit(tx,ty):-1;
+                vdb_touch_generation=vdb_modal?vdb_generation:0;vdb_touch=vdb_modal&&now_s-vdb_opened>=0.15?ws_vdb_hit(tx,ty):-1;
             } else if (fabsf(ty - t_y0) > 16 || fabsf(tx - t_x0) > 16) {
                 dragged = 1;
             }
             /* passar o dedo no logo: as letras pulam com a nota (como o hover no PC) */
-            if (started && !first_sync && !vid_open && !settings_open && trans_confirm_post < 0 && plugin_advice_post < 0) {
+            if (started && !first_sync && !vid_open && !settings_open && !report_open && trans_confirm_post < 0 && plugin_advice_post < 0 && data_choice_post < 0 && !vdb_modal && !vdb_touch_generation) {
                 float wy = ty + cam;
                 float logo_x = first_sync ? (SCR_W - title_width(LOGO, 5)) / 2 : LOGO_X;
                 float logo_y = first_sync ? SCR_H / 2 - 52 : 30;
@@ -4956,20 +5602,30 @@ int main(void) {
                     }
                 }
             }
-            if (dragged && viewer < 0 && !vid_open && !settings_open && !snd_menu && !update_notes_visible && trans_confirm_post < 0 && plugin_advice_post < 0) {
+            if (dragged && viewer < 0 && !vid_open && !settings_open && !report_open && !snd_menu && !update_notes_visible && trans_confirm_post < 0 && plugin_advice_post < 0 && data_choice_post < 0 && !vdb_modal && !vdb_touch_generation) {
                 cam_target = t_cam0 - (ty - t_y0);
                 cam_clamp();
                 cam = cam_target;
             }
+            if(vdb_touch_generation&&(td.reportNum!=1||vdb_generation!=vdb_touch_generation||ws_vdb_hit(tx,ty)!=vdb_touch))vdb_touch=-1;
+            if(data_choice_post>=0&&data_choice_touch>=0&&(td.reportNum!=1||ws_download_choice_hit(tx,ty)!=data_choice_touch))data_choice_touch=-1;
             t_last = ty;
         } else if (touching) {
             touching = 0;
-            if (!dragged && now_s - t_t0 < .6) {
+            if(vdb_touch_generation){
+                if(vdb_modal&&vdb_generation==vdb_touch_generation&&!dragged){if(vdb_touch>=0)ws_vdb_select(vdb_touch);else if(ws_vdb_hit(t_x0,t_y0)<0)ws_vdb_select(1);}vdb_touch=-1;vdb_touch_generation=0;
+            }else if(data_choice_post>=0){
+                if(data_choice_touch>=0){data_choice_row=data_choice_touch;data_choice_touch=-1;close_data_choice(1);}
+                else if(ws_download_choice_outside(t_x0,t_y0))close_data_choice(0);
+            } else if (!dragged && now_s - t_t0 < .6) {
                 if (first_sync) {
                     /* Keep falling logo and update frame uninterrupted. */
                 } else if (!started) start_intro();
                 else if (vid_open) video_toggle_pause();
                 else if (update_notes_visible) close_update_notes();
+#ifdef WS_BETA_TEST
+                else if(report_open){if(!ime_open)report_touch(t_x0,t_y0);}
+#endif
                 else if (plugin_advice_post >= 0) {
                     if (t_y0 >= 380 && t_y0 < 428) {
                         if (t_x0 >= 132 && t_x0 < 460) close_plugin_advice(1);
@@ -4995,7 +5651,11 @@ int main(void) {
                     if (t_x0 < x || t_x0 > x + w || t_y0 < y || t_y0 > y + h) settings_back();
                     else if (t_y0 >= y + 90 && row >= 0 && row < settings_rows()) {
                         settings_row = row;
-                        settings_change(settings_page == SETTINGS_ROOT ? 0 : (t_x0 < x + w / 2 ? -1 : 1));
+                        int activate_row=settings_page==SETTINGS_ROOT||settings_page==SETTINGS_BETA||settings_page==SETTINGS_BETA_PROJECTS;
+#ifdef WS_BETA_TEST
+                        if(settings_page==SETTINGS_GENERAL&&row==beta_general_row())activate_row=1;
+#endif
+                        settings_change(activate_row ? 0 : (t_x0 < x + w / 2 ? -1 : 1));
                     }
                 } else if (viewer >= 0) back();
                 else {
@@ -5015,6 +5675,15 @@ int main(void) {
 
         prev_ly = pad.ly;
         poll_ime();
+#ifdef WS_BETA_TEST
+        {static double next_beta=0;static int previous_beta=-1;BetaState bs;beta_state(&bs);
+         if(!first_sync&&started&&!report_open&&now_s>=next_beta){
+             if(!bs.busy&&fs_exists(WS_DATA "/beta-credential"))beta_refresh();
+             next_beta=now_s+120;
+         }
+         if(previous_beta!=bs.version){previous_beta=bs.version;if(view==V_POST|| (view==V_CAT&&cat_has_beta_filter(view_cat))){rebuild();cam_clamp();}}
+        }
+#endif
         run_cues();
         if (first_sync) startup_tick_sounds();
         tick_store();
@@ -5063,7 +5732,12 @@ int main(void) {
         draw_video();
         draw_translation_confirm();
         draw_plugin_advice();
+        draw_data_choice();
+#ifdef WS_BETA_TEST
+        draw_report();
+#endif
         draw_update_notes();
+        draw_vdb_notice();
         /* transição wr-wipe: sólido, 75%, 50%, 25% */
         double we = now_s - wipe_t0;
         if (we < .4) dither_fill((int)(we / .1), 0, 0, SCR_W, SCR_H, C_BG);

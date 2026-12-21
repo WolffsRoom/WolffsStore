@@ -18,6 +18,89 @@ set(WS_SFO_VERSION "01.20")
 set(WS_FILE_VERSION "1.2.0")
 set(WS_VPK_NAME "WolffsStore.vpk")
 set(WS_ARTIFACTS_DIR "${CMAKE_SOURCE_DIR}/artifacts/current")
+# Main-store promotion keeps the installed title, data directory and updater.
+option(WS_MAIN_RELEASE "Build the current beta as the main Store update" ON)
+option(WS_BACKGROUND_TEST "Isolated local background data test app" OFF)
+if(WS_BACKGROUND_TEST)
+  set(WS_MAIN_RELEASE OFF)
+endif()
+if(WS_MAIN_RELEASE)
+  set(WS_BACKGROUND_DATA ON CACHE BOOL "Optional independent ZIP data service")
+  set(WS_BETA_TEST ON CACHE BOOL "Beta Testers client (authentication unchanged)")
+  set(WS_R2_TEST ON CACHE BOOL "Existing R2 download support")
+  set(LP_SERVICE_SOURCE "${CMAKE_SOURCE_DIR}/src/vendor/liveareaplus/service-client" CACHE PATH "Pinned client source")
+  set(LP_SERVICE_BINARY "${CMAKE_SOURCE_DIR}/resources/livearea-service.suprx" CACHE FILEPATH "Pinned shared service")
+  set(LP_SERVICE_SHA256 "b1cd819cc68d28cb720740c9908aebd0c5731ce92d52ceab038720749e3a22ff" CACHE STRING "Expected module hash")
+endif()
+set(LP_SERVICE_SOURCE "" CACHE PATH "LiveAreaPlus shared service source")
+set(LP_SERVICE_BINARY "" CACHE FILEPATH "Pinned shared service SUPRX")
+set(LP_SERVICE_SHA256 "" CACHE STRING "Expected SHA-256 of the shared SUPRX")
+if(LP_SERVICE_BINARY)
+  if(NOT EXISTS "${LP_SERVICE_BINARY}" OR NOT EXISTS "${LP_SERVICE_SOURCE}/client/service_client.c")
+    message(FATAL_ERROR "Missing shared service source or binary")
+  endif()
+  file(SHA256 "${LP_SERVICE_BINARY}" LP_ACTUAL_SERVICE_SHA256)
+  if(NOT LP_ACTUAL_SERVICE_SHA256 STREQUAL LP_SERVICE_SHA256)
+    message(FATAL_ERROR "Shared service SHA-256 mismatch")
+  endif()
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${LP_SERVICE_BINARY}")
+endif()
+
+option(WS_BACKGROUND_DATA "Optional independent ZIP data service" OFF)
+option(WS_BACKGROUND_TEST "Isolated local background data test app" OFF)
+
+set(WS_DISPLAY_NAME "Wolff's Store")
+if(WS_BACKGROUND_TEST)
+  if(NOT WS_BACKGROUND_DATA)
+    message(FATAL_ERROR "Background test needs WS_BACKGROUND_DATA")
+  endif()
+  set(WS_TITLEID "WFFS90042")
+  set(WS_UPDATER_TITLEID "WFFS90043")
+  set(WS_VPK_NAME "WolffsStore-BackgroundTest.vpk")
+  set(WS_ARTIFACTS_DIR "${CMAKE_SOURCE_DIR}/artifacts/background-test")
+  set(WS_DISPLAY_NAME "Wolff's Store - Dados Beta")
+endif()
+
+option(WS_R2_TEST "Private R2 test on current background beta" OFF)
+if(WS_R2_TEST)
+  if(NOT WS_BACKGROUND_DATA OR (NOT WS_BACKGROUND_TEST AND NOT WS_MAIN_RELEASE))
+    message(FATAL_ERROR "R2 test requires the isolated background beta")
+  endif()
+  set(WS_VPK_NAME "WolffsStore-v1.2.0-LiveArea-R2-Test.vpk")
+  set(WS_ARTIFACTS_DIR "${CMAKE_SOURCE_DIR}/artifacts/r2-livearea-test")
+  set(WS_DISPLAY_NAME "Wolff's Store - R2 Beta")
+endif()
+
+option(WS_BETA_TEST "Isolated Beta Testers client" OFF)
+if(WS_BETA_TEST)
+  if(NOT WS_BACKGROUND_DATA OR NOT WS_R2_TEST OR (NOT WS_BACKGROUND_TEST AND NOT WS_MAIN_RELEASE))
+    message(FATAL_ERROR "Beta Testers build requires isolated LiveArea/R2 test")
+  endif()
+  set(WS_SFO_VERSION "01.44")
+  set(WS_FILE_VERSION "1.3.14-beta")
+  set(WS_VPK_NAME "WolffsStore-v1.3.14-BetaTest.vpk")
+  set(WS_ARTIFACTS_DIR "${CMAKE_SOURCE_DIR}/artifacts/beta-test")
+  set(WS_DISPLAY_NAME "Wolff's Store - Beta")
+endif()
+if(LP_SERVICE_BINARY)
+  if(NOT WS_BETA_TEST)
+    message(FATAL_ERROR "Shared service integration is experimental: enable WS_BETA_TEST")
+  endif()
+  set(WS_SFO_VERSION "01.55")
+  set(WS_FILE_VERSION "1.3.25-beta")
+  set(WS_VPK_NAME "WolffsStore-v1.3.25-Standalone.vpk")
+endif()
+
+if(WS_MAIN_RELEASE)
+  set(WS_TITLEID "WFFS00042")
+  set(WS_UPDATER_TITLEID "WFFS00043")
+  set(WS_DISPLAY_NAME "Wolff's Store")
+  set(WS_SFO_VERSION "01.56")
+  set(WS_FILE_VERSION "1.3.26")
+  set(WS_VPK_NAME "WolffsStore.vpk")
+  set(WS_ARTIFACTS_DIR "${CMAKE_SOURCE_DIR}/artifacts/current")
+endif()
+
 
 # Embute um arquivo binário como objeto ELF (ld -b binary), gerando os símbolos
 # _binary_<caminho>_start/_end. Mesmo esquema do VitaSeed/VitaShell.
@@ -51,6 +134,7 @@ add_executable(${PROJECT_NAME}
   src/store.c
   src/sync.c
   src/jobs.c
+  src/background_data.c
   src/re4_install.c
   src/net.c
   src/polls.c
@@ -63,8 +147,36 @@ add_executable(${PROJECT_NAME}
   src/vendor/sha1.c
 )
 
-target_include_directories(${PROJECT_NAME} PRIVATE src)
-target_compile_definitions(${PROJECT_NAME} PRIVATE WS_VERSION="${WS_FILE_VERSION}")
+target_include_directories(${PROJECT_NAME} PRIVATE src src/vendor)
+target_compile_definitions(${PROJECT_NAME} PRIVATE WS_MAIN_RELEASE=$<BOOL:${WS_MAIN_RELEASE}> WS_VERSION="${WS_FILE_VERSION}")
+if(WS_BACKGROUND_DATA)
+  if(LP_SERVICE_BINARY)
+    target_sources(${PROJECT_NAME} PRIVATE "${LP_SERVICE_SOURCE}/client/service_client.c" "${LP_SERVICE_SOURCE}/client/vdb_guard.c" "${LP_SERVICE_SOURCE}/client/vdb_guard_vita.c" "${LP_SERVICE_SOURCE}/client/compat/tai_document.c" "${LP_SERVICE_SOURCE}/client/compat/tai_file_io.c")
+    target_include_directories(${PROJECT_NAME} PRIVATE "${LP_SERVICE_SOURCE}/include")
+    target_compile_definitions(${PROJECT_NAME} PRIVATE WS_UNIFIED_SERVICE=1)
+    target_link_libraries(${PROJECT_NAME} SceRtc_stub ScePower_stub)
+  else()
+    add_subdirectory(resident)
+  endif()
+  target_sources(${PROJECT_NAME} PRIVATE src/vendor/liveareaplus/data_job.c src/vendor/liveareaplus/data_queue_io.c)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE WS_BACKGROUND_DATA=1 WS_BG_OWNER="${WS_TITLEID}")
+  target_link_libraries(${PROJECT_NAME} taihen_stub)
+  if(LP_SERVICE_BINARY)
+    set(ws_background_files "${LP_SERVICE_BINARY}" module/livearea-service.suprx)
+  else()
+  set(ws_background_files "${CMAKE_CURRENT_BINARY_DIR}/resident/wolffs-download-service.suprx" module/wolffs-download-service.suprx)
+  endif()
+endif()
+if(WS_BETA_TEST)
+  target_sources(${PROJECT_NAME} PRIVATE src/beta.c)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE WS_BETA_TEST=1)
+endif()
+if(WS_R2_TEST)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE WS_R2_TEST=1)
+endif()
+if(WS_BACKGROUND_TEST)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE WS_BACKGROUND_TEST=1 WS_DATA="ux0:data/WolffsStoreBgTest")
+endif()
 # mesmas bibliotecas de rede/zip do VitaSeed (curl + OpenSSL + libarchive)
 target_link_libraries(${PROJECT_NAME}
   vita2d
@@ -159,18 +271,22 @@ add_custom_target(ws_legacy_updater_sfo ALL DEPENDS ${WS_LEGACY_UPDATER_SFO})
 file(GLOB_RECURSE ws_data RELATIVE ${CMAKE_SOURCE_DIR}
   ${CMAKE_SOURCE_DIR}/data/certs/cacert.pem
   ${CMAKE_SOURCE_DIR}/data/tex/*
+  ${CMAKE_SOURCE_DIR}/data/download-icons/*.png
   ${CMAKE_SOURCE_DIR}/data/catalog.txt
   ${CMAKE_SOURCE_DIR}/data/music/morning.pcm
   ${CMAKE_SOURCE_DIR}/data/music/afternoon.pcm
   ${CMAKE_SOURCE_DIR}/data/music/night.pcm)
 set(ws_files)
+if(WS_R2_TEST)
+  list(APPEND ws_files "${CMAKE_SOURCE_DIR}/data/certs/r2-ca.pem" data/certs/r2-ca.pem)
+endif()
 foreach(f ${ws_data})
   list(APPEND ws_files ${CMAKE_SOURCE_DIR}/${f} ${f})
 endforeach()
 
 vita_create_vpk(${WS_VPK_NAME} ${WS_TITLEID} eboot.bin
   VERSION ${WS_SFO_VERSION}
-  NAME "Wolff's Store"
+  NAME "${WS_DISPLAY_NAME}"
   FILE
     # Native poll vote insertion sprites (cropped, small RGBA PNGs).
     ${CMAKE_SOURCE_DIR}/assets/polls/caixa.png data/polls/caixa.png
@@ -198,9 +314,13 @@ vita_create_vpk(${WS_VPK_NAME} ${WS_TITLEID} eboot.bin
     ${CMAKE_SOURCE_DIR}/assets/livearea_autoupdater/template.xml updater_v2/sce_sys/livearea/contents/template.xml
     ${CMAKE_SOURCE_DIR}/data/tex/paw4.wrt updater_v2/data/tex/paw4.wrt
     ${CMAKE_SOURCE_DIR}/data/tex/font_title.wrt updater_v2/data/tex/font_title.wrt
+    ${ws_background_files}
     ${ws_files}
 )
 add_dependencies(${WS_VPK_NAME}-vpk updater_eboot.bin-self ws_updater_sfo ws_legacy_updater_sfo)
+if(WS_BACKGROUND_DATA AND NOT LP_SERVICE_BINARY)
+  add_dependencies(${WS_VPK_NAME}-vpk wolffs-download-service.suprx-self)
+endif()
 
 add_custom_target(ws_copy_artifact ALL
   COMMAND ${CMAKE_COMMAND} -E make_directory ${WS_ARTIFACTS_DIR}

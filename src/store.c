@@ -1,5 +1,6 @@
 /* store.json (gerado pelo site, tools/store.py) -> Post[] */
 #include "catalog.h"
+#include "vendor/liveareaplus/data_job.h"
 #include "fsutil.h"
 #include "json.h"
 #include "polls.h"
@@ -169,6 +170,13 @@ int store_parse(const char *text, Post *out, int max, AppRelease *app) {
     p->news_kind = !strcmp(kind, "Release") ? 1 : !strcmp(kind, "Update") ? 2 : 0;
         texts(json_object_get(o, "pt"), &p->t[LANG_PT]);
         texts(json_object_get(o, "en"), &p->t[LANG_EN]);
+        const char *notice=json_string(json_object_get(o,"notificacao_titleid"),"");
+        if(strlen(notice)==9&&lp_data_icon_title_valid(notice))snprintf(p->notification_titleid,sizeof(p->notification_titleid),"%s",notice);
+        const char *icon=json_string(json_object_get(o,"icone_download"),"");
+        if(!strncmp(icon,"store/",6)&&strlen(icon)<180&&!strstr(icon,"..")&&!strchr(icon,':')&&!strchr(icon,'\\')&&!strchr(icon,'?')&&!strchr(icon,'#'))p->download_icon_url=dup_latin1(icon);
+        if(!strcmp(p->slug,"resident-evil-4-livearea-manual")){
+            p->t[LANG_PT].title=p->t[LANG_EN].title="Resident Evil 4 - DE";
+        }
         const char *capa = json_string(json_object_get(o, "capa"), "");
         if (capa[0]) {
             p->cover_url = dup_latin1(capa);
@@ -198,6 +206,8 @@ int store_parse(const char *text, Post *out, int max, AppRelease *app) {
             }
             x->size = (long long)json_number(json_object_get(d, "tamanho"), 0);
             x->needs_data = json_bool(json_object_get(d, "precisa_dados"), 0);
+            snprintf(x->data_root,sizeof(x->data_root),"%s",json_string(json_object_get(d,"pasta_dados"),""));
+            snprintf(x->data_sha256,sizeof(x->data_sha256),"%s",json_string(json_object_get(d,"sha256"),""));
             if (x->type == DL_DATA && !strcmp(p->slug, "resident-evil-4-livearea-manual")) {
                 x->re4_mode = (int)json_number(json_object_get(d, "re4_mode"), 0);
                 snprintf(x->re4_hash, sizeof(x->re4_hash), "%s", json_string(json_object_get(d, "re4_sha256"), ""));
@@ -207,6 +217,22 @@ int store_parse(const char *text, Post *out, int max, AppRelease *app) {
                 snprintf(x->tids[x->ntids++], 10, "%s", json_string(json_array_get(t, j), ""));
         }
     }
+#if defined(WS_R2_TEST) && !WS_MAIN_RELEASE
+    for(int i=0;i<n;i++) {
+        Post *p=&out[i];
+        if(strcmp(p->slug,"resident-evil-4-livearea-manual")||p->ndls>=MAX_DLS) continue;
+        Download *x=&p->dls[p->ndls++];
+        memset(x,0,sizeof(*x));
+        x->type=DL_FILE;
+        x->name="R2 Private Download (Test)";
+        x->url="https://downloads.wolffsroom.store/v1/download/re4gc.zip";
+        x->version="R2 Beta";
+        x->file="re4gc-r2-test.zip";
+        x->instr="Private R2 test. Saves ZIP to ux0:Downloads only; does not modify installed game data.";
+        x->plugin=x->advisory_plugin=x->password="";
+        x->size=2511645092LL;
+    }
+#endif
     json_free(root);
     return n;
 }

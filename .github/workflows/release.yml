@@ -12,8 +12,8 @@ permissions:
   contents: read
 
 env:
-  # Same immutable softfp toolchain as the validated local build (GCC 10.3).
-  VITA_IMAGE: atamanenko/vitasdk-softfp@sha256:16c2bd8452aaa58d4c423febc73fcc273e41bbc6282a7c0de495d962903f34e7
+  # Same immutable VitaSDK image as the validated main-store build.
+  VITA_IMAGE: vitasdk/vitasdk@sha256:4ff23c1861e2fc4ef05b0a6379337b5be262efaf72475f37885f4e18695a48b6
 
 jobs:
   vpk:

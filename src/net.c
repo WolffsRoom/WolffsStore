@@ -1,6 +1,11 @@
 /* Rede: libcurl + OpenSSL sobre o SceNet, como no VitaSeed (src/http.c), que
  * explica por que o sceSsl nativo não serve para o GitHub. */
 #include "net.h"
+#ifdef WS_BETA_TEST
+#include "beta.h"
+#endif
+#include "fsutil.h"
+#include <psp2/io/stat.h>
 
 #include <psp2/io/fcntl.h>
 #include <psp2/kernel/processmgr.h>
@@ -12,6 +17,7 @@
 #include <openssl/ssl.h>
 #include <openssl/pem.h>
 #include <openssl/err.h>
+#include <openssl/rand.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -156,16 +162,16 @@ char *net_fetch(const char *url, int *size) {
  *
  * This NEVER disables libcurl's peer/hostname verification. */
 typedef struct { char *data; size_t size; } PollCa;
-static int poll_ca_read(PollCa *ca) {
+static int poll_ca_read(PollCa *ca,const char *path) {
     memset(ca,0,sizeof(*ca));
-    FILE *f=fopen("app0:data/certs/cacert.pem","rb");
+    FILE *f=fopen(path,"rb");
     if(!f) {
         snprintf(err,sizeof(err),"HTTPS: CA bundle missing (app0)");
         return 0;
     }
     if(fseek(f,0,SEEK_END)!=0) { fclose(f); return 0; }
     long n=ftell(f);
-    if(n<512 || n>64*1024 || fseek(f,0,SEEK_SET)!=0) {
+    if(n<512 || n>512*1024 || fseek(f,0,SEEK_SET)!=0) {
         fclose(f);
         snprintf(err,sizeof(err),"HTTPS: invalid CA bundle");
         return 0;
@@ -225,7 +231,12 @@ int net_json_verified(const char *url, const char *post_json, char *reply, int r
     /* Verified OpenSSL trust via X509_STORE, bypassing curl's broken CA
      * file/blob import on Vita. Never accept a certificate blindly. */
     PollCa trust={0};
-    if(!poll_ca_read(&trust)) {free(m.buf);curl_easy_cleanup(c);return -1;}
+    const char *ca_path="app0:data/certs/cacert.pem";
+#ifdef WS_BETA_TEST
+    if(!strncmp(url,"https://wolffs-store-beta.gabrielfwchaves.workers.dev/",sizeof("https://wolffs-store-beta.gabrielfwchaves.workers.dev/")-1))
+        ca_path="app0:data/certs/r2-ca.pem";
+#endif
+    if(!poll_ca_read(&trust,ca_path)) {free(m.buf);curl_easy_cleanup(c);return -1;}
     curl_easy_setopt(c,CURLOPT_CAINFO,(char *)NULL);
     curl_easy_setopt(c,CURLOPT_CAPATH,(char *)NULL);
     CURLcode cfg=curl_easy_setopt(c,CURLOPT_SSL_CTX_FUNCTION,poll_ssl_ctx);
@@ -238,7 +249,11 @@ int net_json_verified(const char *url, const char *post_json, char *reply, int r
     char tls_error[CURL_ERROR_SIZE] = {0};
     curl_easy_setopt(c, CURLOPT_ERRORBUFFER, tls_error);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 0L);
-    curl_easy_setopt(c, CURLOPT_TIMEOUT, 20L);
+    long timeout=20L;
+#ifdef WS_BETA_TEST
+    if(!strcmp(url,"https://wolffs-store-beta.gabrielfwchaves.workers.dev/v1/report"))timeout=90L;
+#endif
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, timeout);
     curl_easy_setopt(c, CURLOPT_FAILONERROR, 0L);
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, mem_cb);
     curl_easy_setopt(c, CURLOPT_WRITEDATA, &m);
@@ -257,6 +272,7 @@ int net_json_verified(const char *url, const char *post_json, char *reply, int r
     if (headers) curl_slist_free_all(headers);
     curl_easy_cleanup(c);
     free(trust.data);
+    if (result == CURLE_OK && m.len >= (size_t)reply_size) result=CURLE_WRITE_ERROR;
     if (result == CURLE_OK) snprintf(reply, reply_size, "%s", m.buf);
     else snprintf(err, sizeof(err), "HTTPS (%d): %.120s", (int)result,
                   tls_error[0] ? tls_error : curl_easy_strerror(result));
@@ -274,6 +290,7 @@ typedef struct {
     char *buf;
     int used, failed;
     NetProgress *pr;
+    long long offset;
     double t0, t_last;
     long long b_last;
 } Dl;
@@ -309,8 +326,8 @@ static int prog_cb(void *u, curl_off_t dltotal, curl_off_t dlnow, curl_off_t ut,
     Dl *d = u;
     NetProgress *p = d->pr;
     if (!p) return 0;
-    if (dltotal > 0) p->total = dltotal;
-    p->done = dlnow;
+    if (dltotal > 0) p->total = d->offset + dltotal;
+    p->done = d->offset + dlnow;
     double t = now_s();
     if (t - d->t_last >= .5) {
         float inst = (float)((dlnow - d->b_last) / (t - d->t_last));
@@ -321,11 +338,212 @@ static int prog_cb(void *u, curl_off_t dltotal, curl_off_t dlnow, curl_off_t ut,
     return p->cancel ? 1 : 0;
 }
 
+#ifdef WS_R2_TEST
+#define R2_URL "https://downloads.wolffsroom.store/v1/download/re4gc.zip"
+#define R2_SIZE 2511645092LL
+static size_t r2_header(char *data,size_t size,size_t n,void *u) {
+    size_t len=size*n;
+    if(len>8 && len<150 && !strncasecmp(data,"etag:",5)) {
+        size_t a=5,b=len;
+        while(a<b&&(data[a]==' '||data[a]=='\t')) a++;
+        while(b>a&&(data[b-1]=='\r'||data[b-1]=='\n'||data[b-1]==' ')) b--;
+        if(b>a+2&&data[a]=='"'&&data[b-1]=='"') {
+            memcpy(u,data+a,b-a); ((char*)u)[b-a]=0;
+        }
+    }
+    return len;
+}
+static int r2_ca_read(PollCa *ca) {
+    memset(ca,0,sizeof(*ca));
+    FILE *f=fopen("app0:data/certs/r2-ca.pem","rb");
+    if(!f) {
+        snprintf(err,sizeof(err),"HTTPS: CA bundle missing (app0)");
+        return 0;
+    }
+    if(fseek(f,0,SEEK_END)!=0) { fclose(f); return 0; }
+    long n=ftell(f);
+    if(n<512 || n>512*1024 || fseek(f,0,SEEK_SET)!=0) {
+        fclose(f);
+        snprintf(err,sizeof(err),"HTTPS: invalid CA bundle");
+        return 0;
+    }
+    ca->data=malloc((size_t)n+1);
+    if(!ca->data) {
+        fclose(f);
+        snprintf(err,sizeof(err),"HTTPS: no memory for CA");
+        return 0;
+    }
+    ca->size=fread(ca->data,1,(size_t)n,f);
+    fclose(f);
+    ca->data[ca->size]=0;
+    if(ca->size!=(size_t)n) {
+        free(ca->data);ca->data=NULL;
+        snprintf(err,sizeof(err),"HTTPS: CA read failed");
+        return 0;
+    }
+    return 1;
+}
+static int r2_common(CURL *c,const char *url,struct curl_slist *h,PollCa *trust) {
+    common(c,url);
+    curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,0L);
+    curl_easy_setopt(c,CURLOPT_SSL_VERIFYPEER,1L);
+    curl_easy_setopt(c,CURLOPT_SSL_VERIFYHOST,2L);
+    curl_easy_setopt(c,CURLOPT_CAINFO,(char*)NULL);
+    curl_easy_setopt(c,CURLOPT_CAPATH,(char*)NULL);
+    if(curl_easy_setopt(c,CURLOPT_SSL_CTX_FUNCTION,poll_ssl_ctx)!=CURLE_OK ||
+       curl_easy_setopt(c,CURLOPT_SSL_CTX_DATA,trust)!=CURLE_OK) return 0;
+    curl_easy_setopt(c,CURLOPT_HTTPHEADER,h);
+    return 1;
+}
+static int r2_verify(const char *path,NetProgress *pr,const char *expected) {
+    unsigned char *buf=malloc(512*1024), digest[32]; unsigned int n=0;
+    if(!buf) return 0;
+    SceUID fd=sceIoOpen(path,SCE_O_RDONLY,0);
+    EVP_MD_CTX *ctx=EVP_MD_CTX_create();
+    int ok=fd>=0&&ctx&&EVP_DigestInit_ex(ctx,EVP_sha256(),NULL)==1;
+    while(ok) {
+        if(pr&&pr->cancel) {ok=0;break;}
+        int got=sceIoRead(fd,buf,512*1024);
+        if(got<0) {ok=0;break;} if(!got) break;
+        ok=EVP_DigestUpdate(ctx,buf,got)==1;
+    }
+    if(ok) ok=EVP_DigestFinal_ex(ctx,digest,&n)==1&&n==32;
+    if(ctx) EVP_MD_CTX_destroy(ctx);
+    if(fd>=0) sceIoClose(fd);
+    free(buf);
+    if(!ok) return 0;
+    char hex[65]; for(int i=0;i<32;i++) snprintf(hex+2*i,3,"%02x",digest[i]);
+    return !strcmp(hex,expected);
+}
+static int authorized_download(const char *url,const char *path,NetProgress *pr,
+                               struct curl_slist *h,long long expected_size,const char*expected_hash) {
+    int result=NET_ERR;
+    char etag[160]="";
+    PollCa trust={0};
+    if(!r2_ca_read(&trust)) goto done;
+    CURL *head=curl_easy_init();
+    if(!head) goto done;
+    if(!r2_common(head,url,h,&trust)) {curl_easy_cleanup(head); goto done;}
+    curl_easy_setopt(head,CURLOPT_NOBODY,1L);
+    curl_easy_setopt(head,CURLOPT_TIMEOUT,45L);
+    curl_easy_setopt(head,CURLOPT_HEADERFUNCTION,r2_header);
+    curl_easy_setopt(head,CURLOPT_HEADERDATA,etag);
+    CURLcode hr=curl_easy_perform(head); long hc=0; curl_off_t length=-1;
+    curl_easy_getinfo(head,CURLINFO_RESPONSE_CODE,&hc);
+    curl_easy_getinfo(head,CURLINFO_CONTENT_LENGTH_DOWNLOAD_T,&length);
+    curl_easy_cleanup(head);
+    if(hr!=CURLE_OK||hc!=200||length!=expected_size||!etag[0]) {
+        snprintf(err,sizeof(err),"R2 HEAD: HTTP %ld (%s)",hc,curl_easy_strerror(hr)); goto done;
+    }
+    char match[192]; snprintf(match,sizeof(match),"If-Match: %s",etag);
+    struct curl_slist *hh=curl_slist_append(h,match);
+    if(!hh) goto done;
+    h=hh;
+    sceIoRemove(path);
+    for(int attempt=0;attempt<3;attempt++) {
+        if(pr&&pr->cancel) {result=NET_CANCELED; break;}
+        SceIoStat st; memset(&st,0,sizeof(st));
+        long long offset=sceIoGetstat(path,&st)>=0?(long long)st.st_size:0;
+        if(offset<0||offset>=expected_size) {sceIoRemove(path); offset=0;}
+        Dl d; memset(&d,0,sizeof(d)); d.offset=offset; d.pr=pr; d.buf=malloc(WBUF);
+        if(!d.buf) break;
+        d.fd=sceIoOpen(path,SCE_O_WRONLY|SCE_O_CREAT|(offset?SCE_O_APPEND:SCE_O_TRUNC),0777);
+        if(d.fd<0) {free(d.buf); result=NET_DISK; break;}
+        d.t0=d.t_last=now_s();
+        if(pr) {pr->done=offset; pr->total=expected_size; pr->speed=0;}
+        CURL *c=curl_easy_init();
+        if(!c) {sceIoClose(d.fd); free(d.buf); break;}
+        if(!r2_common(c,url,h,&trust)) {curl_easy_cleanup(c); sceIoClose(d.fd); free(d.buf); break;}
+        if(offset) curl_easy_setopt(c,CURLOPT_RESUME_FROM_LARGE,(curl_off_t)offset);
+        curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,file_cb);
+        curl_easy_setopt(c,CURLOPT_WRITEDATA,&d);
+        curl_easy_setopt(c,CURLOPT_NOPROGRESS,0L);
+        curl_easy_setopt(c,CURLOPT_XFERINFOFUNCTION,prog_cb);
+        curl_easy_setopt(c,CURLOPT_XFERINFODATA,&d);
+        curl_easy_setopt(c,CURLOPT_BUFFERSIZE,256*1024L);
+        CURLcode r=curl_easy_perform(c); long code=0;
+        curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&code);
+        curl_easy_cleanup(c);
+        if(code==(offset?206:200)) flush(&d);
+        sceIoClose(d.fd); free(d.buf);
+        if(r==CURLE_ABORTED_BY_CALLBACK) {result=NET_CANCELED; break;}
+        if(d.failed||r==CURLE_WRITE_ERROR) {result=NET_DISK; break;}
+        if(code>=400||(code!=0&&code!=(offset?206:200))) {
+            snprintf(err,sizeof(err),"R2: HTTP %ld",code); result=NET_HTTP; break;
+        }
+        memset(&st,0,sizeof(st));
+        if(r==CURLE_OK&&sceIoGetstat(path,&st)>=0&&(long long)st.st_size==expected_size) {
+            if(pr) pr->done=pr->total=expected_size;
+            if(r2_verify(path,pr,expected_hash)) result=NET_OK;
+            else {result=pr&&pr->cancel?NET_CANCELED:NET_ERR; snprintf(err,sizeof(err),"R2: SHA-256 verification failed");}
+            break;
+        }
+        snprintf(err,sizeof(err),"R2: %s (retry %d)",curl_easy_strerror(r),attempt+1);
+        if(r==CURLE_OK) sceIoRemove(path);
+    }
+done:
+    free(trust.data);
+    curl_slist_free_all(h);
+    if(result!=NET_OK) sceIoRemove(path);
+    return result;
+}
+
+static int private_download(const char *url,const char *path,NetProgress *pr) {
+    int size=0;char *token=fs_read(WS_DATA "/r2-token.txt",&size);
+    if(!token){snprintf(err,sizeof(err),"R2: missing r2-token.txt");return NET_ERR;}
+    while(size>0&&(token[size-1]=='\r'||token[size-1]=='\n'))token[--size]=0;
+    if(size!=64||strspn(token,"0123456789abcdef")!=64){memset(token,0,size);free(token);return NET_ERR;}
+    char auth[96];snprintf(auth,sizeof(auth),"Authorization: Bearer %s",token);memset(token,0,size);free(token);
+    struct curl_slist*h=curl_slist_append(NULL,auth);memset(auth,0,sizeof(auth));if(!h)return NET_ERR;
+    return authorized_download(url,path,pr,h,R2_SIZE,"34c9aba3ee2bdb42580a659cdaa53c07d3dc08381e3d7787497203f6cab820ff");
+}
+#ifdef WS_BETA_TEST
+int net_beta_download(const char*url,const char*path,NetProgress*pr,long long size,const char*hash,char transfer[33]){
+    transfer[0]=0;
+    static const char prefix[]=BETA_API "/v1/download/";
+    if(strncmp(url,prefix,sizeof(prefix)-1)||size<=0||size>17179869184LL||strlen(hash)!=64||strspn(hash,"0123456789abcdef")!=64)return NET_ERR;
+    const char *a=url+sizeof(prefix)-1;
+    if(!a[0]||strspn(a,"abcdefghijklmnopqrstuvwxyz0123456789-/")!=strlen(a))return NET_ERR;
+    char device[65]={0},credential[65]={0},auth[96],dev[96];
+    if(!beta_credentials(device,credential)){snprintf(err,sizeof(err),"Beta access required");return NET_ERR;}
+    snprintf(auth,sizeof(auth),"Authorization: Bearer %s",credential);snprintf(dev,sizeof(dev),"X-Wolffs-Device: %s",device);
+    memset(credential,0,sizeof(credential));memset(device,0,sizeof(device));
+    struct curl_slist *h=curl_slist_append(NULL,auth);memset(auth,0,sizeof(auth));if(!h)return NET_ERR;
+    struct curl_slist *hh=curl_slist_append(h,dev);memset(dev,0,sizeof(dev));if(!hh){curl_slist_free_all(h);return NET_ERR;}
+    unsigned char rnd[16];
+    if(RAND_bytes(rnd,sizeof(rnd))==1){
+        for(int i=0;i<16;i++)snprintf(transfer+i*2,3,"%02x",rnd[i]);
+        char header[64];snprintf(header,sizeof(header),"X-Wolffs-Transfer: %s",transfer);
+        struct curl_slist *tracked=curl_slist_append(hh,header);
+        if(tracked)hh=tracked;else transfer[0]=0;
+    }
+    return authorized_download(url,path,pr,hh,size,hash);
+}
+void net_beta_complete(const char*url,const char*hash,const char*transfer){
+    static const char prefix[]=BETA_API "/v1/download/";
+    if(strncmp(url,prefix,sizeof(prefix)-1)||strlen(transfer)!=32||strspn(transfer,"0123456789abcdef")!=32||strlen(hash)!=64||strspn(hash,"0123456789abcdef")!=64)return;
+    const char *a=url+sizeof(prefix)-1,*slash=strchr(a,'/');
+    if(!slash||slash==a||slash-a>63||!slash[1]||strlen(slash+1)>63||strchr(slash+1,'/')||strspn(a,"abcdefghijklmnopqrstuvwxyz0123456789-/")!=strlen(a))return;
+    char project[64];snprintf(project,sizeof(project),"%.*s",(int)(slash-a),a);
+    char device[65]={0},credential[65]={0},payload[512]={0},reply[512]={0};
+    if(!beta_credentials(device,credential))return;
+    snprintf(payload,sizeof(payload),"{\"device\":\"%s\",\"credential\":\"%s\",\"project\":\"%s\",\"asset\":\"%s\",\"hash\":\"%s\",\"transfer\":\"%s\"}",device,credential,project,slash+1,hash,transfer);
+    int http=net_json_verified(BETA_API "/v1/download-complete",payload,reply,sizeof(reply));
+    if(http!=200&&(http<0||http>=500))http=net_json_verified(BETA_API "/v1/download-complete",payload,reply,sizeof(reply));
+    memset(payload,0,sizeof(payload));memset(credential,0,sizeof(credential));memset(reply,0,sizeof(reply));
+    if(http!=200)ws_log("Beta download confirmation unavailable (HTTP %d)",http);
+}
+#endif
+#endif
+
 int net_download(const char *url, const char *path, NetProgress *pr) {
     if (!inited) {
         snprintf(err, sizeof(err), "rede não iniciada");
         return NET_OFFLINE;
     }
+#ifdef WS_R2_TEST
+    if (!strcmp(url,R2_URL)) return private_download(url,path,pr);
+#endif
     Dl d;
     memset(&d, 0, sizeof(d));
     d.pr = pr;

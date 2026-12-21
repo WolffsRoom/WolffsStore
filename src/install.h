@@ -2,10 +2,11 @@
 #define WS_INSTALL_H
 
 #include "net.h"
+#include "fsutil.h"
 
-#define WS_PKG_TMP   "ux0:data/WolffsStore/pkg_tmp"  /* VPK de projetos sendo instalado */
-#define WS_PKG_SELF  "ux0:data/WolffsStore/pkg"      /* atualização do próprio app (o updater instala) */
-#define WS_PKG_UPD   "ux0:data/WolffsStore/updater_pkg"
+#define WS_PKG_TMP   WS_DATA "/pkg_tmp"  /* VPK de projetos sendo instalado */
+#define WS_PKG_SELF  WS_DATA "/pkg"      /* atualização do próprio app (o updater instala) */
+#define WS_PKG_UPD   WS_DATA "/updater_pkg"
 
 /* Extrai um zip/VPK em dst. Se strip != NULL, tira esses prefixos do começo de cada caminho
  * (ex.: "rePatch/PCSE00584/"). pr->done/total contam arquivos. 0 = ok. */

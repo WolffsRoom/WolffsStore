@@ -1,6 +1,26 @@
 build-vita/
+build-background-off/
+build-background-test/
+build-background-*.log
 artifacts/
 _transfer/
 __pycache__/
 # Gerado por tools/gen_data.py; o app baixa as imagens do site em runtime.
 data/posts/
+
+build-r2-livearea-test/
+r2-token.txt
+
+build-beta-test/
+beta-credential*
+
+# Local build experiments and editor snapshots
+build-*/
+*.bak
+*.before-*
+
+build-*.log
+tests/vdb_guard/store_guard.c
+
+build-*.log
+tests/vdb_guard/store_guard.c

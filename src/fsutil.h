@@ -1,7 +1,9 @@
 #ifndef WS_FSUTIL_H
 #define WS_FSUTIL_H
 
+#ifndef WS_DATA
 #define WS_DATA   "ux0:data/WolffsStore"
+#endif
 #define WS_CACHE  WS_DATA "/cache"
 #define WS_DL     WS_DATA "/dl"
 #define WS_LOGS   WS_DATA "/logs"

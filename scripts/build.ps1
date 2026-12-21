@@ -16,7 +16,7 @@ if ($Site) {
 
 # Mesmo container do VitaSeed
 docker run --rm -v "${root}:/project" -w /project `
-    atamanenko/vitasdk-softfp:latest sh -lc `
+    vitasdk/vitasdk@sha256:4ff23c1861e2fc4ef05b0a6379337b5be262efaf72475f37885f4e18695a48b6 sh -lc `
     "cmake -S . -B build-vita -DCMAKE_BUILD_TYPE=$Configuration && cmake --build build-vita -j2"
 
 if ($LASTEXITCODE -ne 0) { throw "Build falhou ($LASTEXITCODE)." }
