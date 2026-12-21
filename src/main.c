@@ -31,6 +31,7 @@
 #include "install.h"
 #include "jobs.h"
 #include "background_data.h"
+#include "background_check.h"
 #include "video.h"
 #include "net.h"
 #include "registry.h"
@@ -44,7 +45,7 @@ static void open_beta_key(void);
 #include "re4_texture_signature.h"
 
 #ifndef WS_VERSION
-#define WS_VERSION "1.3.26"
+#define WS_VERSION "1.3.27"
 #endif
 
 /* ================================================================ textos */
@@ -198,6 +199,7 @@ static int trans_confirm_post = -1, trans_confirm_dl = -1;
 static int trans_confirm_mod = 0, trans_confirm_backup = 0, trans_confirm_plugin = 0;
 static int trans_confirm_app = 0, trans_confirm_base_missing = 0;
 static int plugin_advice_post = -1, plugin_advice_dl = -1;
+static int data_choice_beta;
 static int data_choice_post = -1, data_choice_dl = -1, data_choice_row = 0, data_choice_touch = -1;
 static double settings_t0 = -10;
 static char search_q[128] = "";
@@ -3262,13 +3264,18 @@ static int ws_vdb_hit(float x,float y){
 
 static void close_data_choice(int accept) {
     if (data_choice_post < 0) return;
-    int pi = data_choice_post, di = data_choice_dl, background = data_choice_row == 1;
+    int pi = data_choice_post, di = data_choice_dl, background = data_choice_row == 1, beta = data_choice_beta;
+    data_choice_beta=0;
     if(accept&&background&&ws_vdb_request()){data_choice_post=data_choice_dl=-1;return;}
     data_choice_post = data_choice_dl = -1;
     if (!accept) { sfx("back"); return; }
     Post *p = &g_posts[pi];
     const char *title = p->t[lang].title;
-    int id = background ? jobs_add_background(p, di, title && title[0] ? title : p->dls[di].name) :
+    int id;
+#ifdef WS_BETA_TEST
+    if(beta)id=jobs_add_beta_mode(p->slug,di,background);else
+#endif
+    id = background ? jobs_add_background(p, di, title && title[0] ? title : p->dls[di].name) :
                           jobs_add(p, di, title && title[0] ? title : p->dls[di].name, 0);
     if (id >= 0) { sfx("download"); go(V_DLS, 0); }
 }
@@ -3366,17 +3373,11 @@ static const char *beta_status_label(const BetaState *bs){
 #if defined(WS_BETA_TEST) && WS_BACKGROUND_DATA
 static void livearea_check_begin(void){
     static Post check;
-    memset(&check,0,sizeof(check));
-    snprintf(check.slug,sizeof(check.slug),"livearea-check136");
-    check.ndls=1;
-    Download *d=&check.dls[0];
-    d->type=DL_DATA;d->name="LiveArea diagnostic";d->url="https://wolffs-store-beta.gabrielfwchaves.workers.dev/v1/livearea-check136.zip";
-    d->version="1";d->file="livearea-check136.zip";d->password="";d->size=8388790;
-    snprintf(d->data_root,sizeof(d->data_root),"WolffsStoreLiveAreaCheck136");
-    snprintf(d->data_sha256,sizeof(d->data_sha256),"4b7140b8ad4cc24bb56897a7a56254488c514371248122a08746b237b007d81a");
+    const char *title=lang==LANG_PT?"Teste de download em segundo plano":"Background download test";
+    ws_background_check(&check,title,WS_BG_OWNER);
     if(ws_vdb_request())return;
-    int id=jobs_add_background(&check,0,"LiveArea diagnostic");
-    if(id<0){toast(lang==LANG_PT?"Teste LiveArea indisponivel.":"LiveArea test unavailable.");return;}
+    int id=jobs_add_background(&check,0,title);
+    if(id<0){toast(lang==LANG_PT?"Não foi possível iniciar o teste.":"Could not start the download test.");return;}
     settings_open=0;settings_save();sfx("download");go(V_DLS,0);
 }
 #endif
@@ -3614,7 +3615,7 @@ static void draw_settings(void) {
         }
 #if WS_BACKGROUND_DATA
         if(settings_page==SETTINGS_GENERAL&&r==beta_general_row()+1){
-            body_draw_bold(lang==LANG_PT?"Testar LiveArea (8 MiB)":"Test LiveArea (8 MiB)",rx+18,ry+15,tc);
+            body_draw_bold(lang==LANG_PT?"Testar download em segundo plano":"Test background download",rx+18,ry+15,tc);
             body_draw(">",rx+rw-35,ry+15,tc);continue;
         }
 #endif
@@ -4025,6 +4026,10 @@ static void activate(int it) {
     case A_BETA_REPORT: report_begin(); break;
     case A_BETA_DL:
         if(view==V_POST&&view_post>=0&&view_post<g_nposts){
+            BetaProject bp;
+            if(background_downloads&&beta_project(g_posts[view_post].slug,&bp)&&x->arg>=0&&x->arg<bp.count&&!strcmp(bp.assets[x->arg].type,"vpk")){
+                data_choice_beta=1;data_choice_post=view_post;data_choice_dl=x->arg;data_choice_row=0;sfx("open");break;
+            }
             int id=jobs_add_beta(g_posts[view_post].slug,x->arg);
             toast(id>=0?(lang==LANG_PT?"Adicionado a fila":"Added to queue"):(lang==LANG_PT?"Acesso indisponivel":"Access unavailable"));
         }
@@ -4100,7 +4105,7 @@ static void activate(int it) {
         if (view != V_POST || view_post < 0) break;
         Post *p = &g_posts[view_post];
         if (background_downloads && ws_bg_supported(&p->dls[x->arg])) {
-            data_choice_post = view_post;
+            data_choice_beta=0;data_choice_post = view_post;
             data_choice_dl = x->arg;
             data_choice_row = 0;
             sfx("open");
@@ -5263,8 +5268,8 @@ static void draw_data_choice(void) {
     }
     body_draw(lang == LANG_PT ? "Atualizou? Reinicie o Vita antes da LiveArea." :
                                 "Updated? Restart before using LiveArea.",x+34,y+218,C_MUTED);
-    const Download *choice=&g_posts[data_choice_post].dls[data_choice_dl];
-    body_draw(choice->type==DL_VPK?(lang==LANG_PT?"Após baixar, instale pela tela Downloads.":"After downloading, install from Downloads."):(lang==LANG_PT?"X confirma   O cancela":"X confirms   O cancels"),x+34,y+244,C_SOFT);
+    int is_vpk=data_choice_beta?1:g_posts[data_choice_post].dls[data_choice_dl].type==DL_VPK;
+    body_draw(is_vpk?(lang==LANG_PT?"Após baixar, instale pela tela Downloads.":"After downloading, install from Downloads."):(lang==LANG_PT?"X confirma   O cancela":"X confirms   O cancels"),x+34,y+244,C_SOFT);
 }
 
 /* Patch notes are a one-time modal AFTER the welcome animation. */
@@ -5288,13 +5293,13 @@ static void draw_update_notes(void) {
     /* Concise, user-visible update notes MUST change with every release. */
 #if WS_BACKGROUND_DATA
     static const char *pt[] = {
-        "Downloads opcionais em segundo plano na LiveArea.",
-        "VPKs e ZIPs compatíveis; método Na Loja mantido.",
-        "Aviso de conflito com vdb_daemon e reinício."};
+        "Teste de download corrigido na loja principal.",
+        "ZIP público de 8 MiB; sem acesso beta.",
+        "VPKs beta com segundo plano e ícones."};
     static const char *en[] = {
-        "Optional background downloads through LiveArea.",
-        "Supported VPKs and ZIPs; In Store is unchanged.",
-        "vdb_daemon conflict warning and restart option."};
+        "Background download test fixed for the main Store.",
+        "Public 8 MiB ZIP; no beta access required.",
+        "Background beta VPKs with project icons."};
 #else
     static const char *pt[] = {
         "RE4: MediaFire como servidor prioritario.",

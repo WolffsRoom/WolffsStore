@@ -19,9 +19,9 @@ typedef struct {
     uint32_t background_token;
     volatile int paused,can_pause;
     int bg_message_kind,bg_result,bg_fileonly;
-    int bg_install_queued,bg_installed;
+    int bg_install_queued,bg_installed,bg_beta_report;
     uint32_t downloaded_from_token;
-    char local_vpk[192];
+    char local_vpk[192],notification_icon[256];
     uint64_t sample_time;
     long long sample_bytes;
     char background_root[96],background_sha256[65],notification_titleid[10];
@@ -50,6 +50,7 @@ void jobs_init(void);
 void jobs_set_language(int lang);
 #ifdef WS_BETA_TEST
 int jobs_add_beta(const char*slug,int asset_index);
+int jobs_add_beta_mode(const char*slug,int asset_index,int background);
 #endif
 int jobs_add_background(const Post *p,int dl,const char *title);
 int jobs_add(const Post *p, int dl_index, const char *title, int confirm_replace); /* id ou -1 */

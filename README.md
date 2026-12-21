@@ -27,7 +27,7 @@ Explore game ports, homebrew applications, utilities, plugins, translations, mod
 
 Content is maintained in the **[WolffsRoomSite](https://github.com/WolffsRoom/WolffsRoomSite)** repository. The Vita app synchronizes its catalog over the network and can fall back to cached or bundled data when offline.
 
-### Current update: v1.3.26
+### Current update: v1.3.27
 
 The beta improvements now update the main Store bubble (`WFFS00042`).
 **Background downloads are optional** in General; the normal Store download
@@ -37,7 +37,11 @@ their catalog destination. The VPK includes the shared LiveAreaPlus module.
 An active `vdb_daemon.suprx` triggers a conflict warning with backup and restart
 options. Beta-project access still requires the existing authentication.
 
-See [release notes and limitations](docs/releases/v1.3.26.md).
+The main Store download test is fixed, and authorized beta VPKs can also use
+background downloads with project icons. Restart after updating for the new
+service capability.
+
+See [release notes and limitations](docs/releases/v1.3.27.md).
 
 ### Features
 

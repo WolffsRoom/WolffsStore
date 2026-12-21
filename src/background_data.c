@@ -2,6 +2,7 @@
 #include "background_data.h"
 #include "fsutil.h"
 #include "bg_messages.h"
+#include "vendor/liveareaplus/beta_transfer.h"
 #include <string.h>
 #include <strings.h>
 #include <stdio.h>
@@ -164,7 +165,7 @@ int ws_bg_resume(void){
  return -1;
 #endif
 }
-int ws_bg_submit(LpDataJob*job,const char*title,const char*titleid){
+int ws_bg_submit_icon(LpDataJob*job,const char*title,const char*titleid,const char*icon){
 #if WS_BACKGROUND_DATA
  int r=ws_bg_resume();if(r<0)return r;
  if(job->reserved==LP_DATA_VPK_FILE){
@@ -181,13 +182,20 @@ int ws_bg_submit(LpDataJob*job,const char*title,const char*titleid){
   for(int i=0;i<20&&!r2_ready();i++)sceKernelDelayThread(100000);
   if(!r2_ready()){ws_bg_format_error(error,sizeof(error),WS_LOAD_RESTART,1);return WS_LOAD_RESTART;}
  }
- snprintf(job->owner,sizeof(job->owner),"%s",WS_BG_OWNER);utf8_title(title,job->title,sizeof(job->title));
- r=lp_data_submit_icon(job,titleid);if(r<0)ws_bg_format_error(error,sizeof(error),r,job->reserved==LP_DATA_R2_RE4);return r;
+ snprintf(job->owner,sizeof(job->owner),"%s",WS_BG_OWNER);
+ if(lp_beta_job(job)){
+  int cleared=sceIoRemove(LP_BETA_READY);if(cleared<0&&(unsigned)cleared!=0x80010002u)return cleared;
+  int ok=0;for(unsigned i=0;i<30;i++){if(read_ready(LP_BETA_READY,LP_BETA_TAG)==1){ok=1;break;}sceKernelDelayThread(100000);}
+  if(!ok){ws_bg_format_error(error,sizeof(error),WS_LOAD_RESTART,0);return WS_LOAD_RESTART;}
+ }
+ utf8_title(title,job->title,sizeof(job->title));
+ r=lp_data_submit_icon_file(job,titleid,icon);if(r<0)ws_bg_format_error(error,sizeof(error),r,job->reserved==LP_DATA_R2_RE4);return r;
 #else
- (void)job;(void)title;(void)titleid;return -1;
+ (void)job;(void)title;(void)titleid;(void)icon;return -1;
 #endif
 }
 
+int ws_bg_submit(LpDataJob*j,const char*t,const char*id){return ws_bg_submit_icon(j,t,id,NULL);}
 int ws_bg_status(uint32_t token,LpDataJob*j){
 #if WS_BACKGROUND_DATA
  int r=lp_data_read(token,"status",j);if(r<0)r=lp_data_read(token,"request",j);return r>=0&&strcmp(j->owner,WS_BG_OWNER)?-1:r;

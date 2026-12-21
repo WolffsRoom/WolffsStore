@@ -23,7 +23,7 @@ int lp_data_save(const LpDataJob*j,const char*leaf,int sync){
  r=sceIoRename(tmp,path);if(r<0){sceIoRename(bak,path);return r;}
  sceIoRemove(bak);return sync?sceIoSync("ux0:",0):0;
 }
-int lp_data_submit_icon(LpDataJob*j,const char*titleid){
+int lp_data_submit_icon_file(LpDataJob*j,const char*titleid,const char*icon){
  sceIoMkdir("ux0:data",0777);sceIoMkdir("ux0:data/WolffsStoreService",0777);sceIoMkdir(LP_DATA_ROOT,0777);
  j->magic=LP_DATA_MAGIC;j->version=1;j->state=LP_DATA_QUEUED;j->result=0;
  j->token=(uint32_t)sceKernelGetSystemTimeWide();if(!j->token)j->token=1;
@@ -34,7 +34,16 @@ int lp_data_submit_icon(LpDataJob*j,const char*titleid){
   SceUID fd=sceIoOpen(p,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0666);
   if(fd>=0){int n=sceIoWrite(fd,titleid,9);int closed=sceIoClose(fd);if(n!=9||closed<0)sceIoRemove(p);}
  }
+ if(icon&&icon[0]){
+  SceIoStat st={0};int c=sceIoGetstat(icon,&st);if(c<0||st.st_size<33||st.st_size>262144)return (int)0x80010016;
+  SceUID in=sceIoOpen(icon,SCE_O_RDONLY,0);if(in<0)return in;
+  lp_data_path(p,sizeof(p),j->token,"notification.png");SceUID out=sceIoOpen(p,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0600);
+  if(out<0){sceIoClose(in);return out;}char buf[4096];long long at=0;int result=0;
+  while(at<st.st_size){int n=sceIoRead(in,buf,st.st_size-at>sizeof(buf)?sizeof(buf):(unsigned)(st.st_size-at));if(n<=0){result=(int)0x80010005;break;}int done=0;while(done<n){int z=sceIoWrite(out,buf+done,n-done);if(z<=0){result=(int)0x80010005;break;}done+=z;}if(result<0)break;at+=n;}
+  int a=sceIoClose(in),b=sceIoClose(out);if(result<0||a<0||b<0){sceIoRemove(p);return result<0?result:a<0?a:b;}
+ }
  return lp_data_save(j,"request",1);
 }
+int lp_data_submit_icon(LpDataJob*j,const char*t){return lp_data_submit_icon_file(j,t,0);}
 int lp_data_submit(LpDataJob*j){return lp_data_submit_icon(j,0);}
 int lp_data_cancel(uint32_t token){char p[192];lp_data_path(p,sizeof(p),token,"cancel");SceUID fd=sceIoOpen(p,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0666);if(fd<0)return fd;int r=sceIoWrite(fd,"1",1);sceIoClose(fd);return r==1?0:(int)0x80010005;}

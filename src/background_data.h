@@ -7,6 +7,7 @@ const char *ws_bg_text(const char *pt,const char *en);
 void ws_bg_format_error(char *out,size_t cap,int code,int fileonly);
 int ws_bg_supported(const Download *d);
 const char *ws_bg_url(const Download *d);
+int ws_bg_submit_icon(LpDataJob*job,const char*title,const char*titleid,const char*icon);
 int ws_bg_submit(LpDataJob *job,const char *title,const char *titleid);
 int ws_bg_resume(void);
 int ws_bg_status(uint32_t token,LpDataJob *job);

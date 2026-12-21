@@ -57,6 +57,7 @@ static inline int lp_data_icon_title_valid(const char *id){
  /* Never attribute a Store job to an NPXS system app. */
  return !(id[0]=='N'&&id[1]=='P'&&id[2]=='X'&&id[3]=='S');
 }
+int lp_data_submit_icon_file(LpDataJob *job,const char *titleid,const char *icon);
 int lp_data_submit(LpDataJob *job);
 int lp_data_submit_icon(LpDataJob *job,const char *titleid);
 int lp_data_cancel(uint32_t token);

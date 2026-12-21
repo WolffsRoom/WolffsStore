@@ -3,6 +3,7 @@
 #endif
 #include "jobs.h"
 #include "background_data.h"
+#include "vendor/liveareaplus/beta_transfer.h"
 #include "fsutil.h"
 #include "install.h"
 #include "touch_plugin.h"
@@ -184,14 +185,27 @@ int jobs_install_downloaded(int id){
 
 
 #ifdef WS_BETA_TEST
-int jobs_add_beta(const char*slug,int asset_index){
+int jobs_add_beta_mode(const char*slug,int asset_index,int background){
     BetaProject p;if(!beta_project(slug,&p)||asset_index<0||asset_index>=p.count)return -1;
     const BetaAsset*a=&p.assets[asset_index];
+    if(background&&strcmp(a->type,"vpk"))return -1;
     char url[512];snprintf(url,sizeof(url),BETA_API "/v1/download/%s/%s",p.slug,a->id);
     lock();
-    for(int i=0;i<MAX_JOBS;i++)if(jobs[i].used&&jobs[i].state<J_DONE&&jobs[i].kind==JK_BETA_FILE&&!strcmp(jobs[i].url,url)){int id=jobs[i].id;unlock();return id;}
+    for(int i=0;i<MAX_JOBS;i++)if(jobs[i].used&&jobs[i].state<J_DONE&&(jobs[i].kind==JK_BETA_FILE||(jobs[i].background&&lp_beta_url(jobs[i].url)))&&!strcmp(jobs[i].url,url)){int id=jobs[i].id;unlock();return id;}
     Job*j=slot();if(!j){unlock();return -1;}
-    j->kind=JK_BETA_FILE;j->dl=-1;
+    j->kind=JK_BETA_FILE;j->dl=background?0:-1;j->background=background;
+    snprintf(j->slug,sizeof(j->slug),"%s",p.slug);snprintf(j->version,sizeof(j->version),"%s",p.version);
+    if(background){
+     snprintf(j->notification_titleid,sizeof(j->notification_titleid),"%s",WS_BG_OWNER);
+     snprintf(j->notification_icon,sizeof(j->notification_icon),"app0:sce_sys/icon0.png");
+     for(int i=0;i<g_nposts;i++)if(!strcmp(g_posts[i].slug,p.slug)){
+      const Post*post=&g_posts[i];char icon[256];
+      if(post->download_icon_url){store_cache_path(post->download_icon_url,icon,sizeof(icon));if(fs_exists(icon))snprintf(j->notification_icon,sizeof(j->notification_icon),"%s",icon);}
+      if(!strcmp(j->notification_icon,"app0:sce_sys/icon0.png")&&lp_data_icon_title_valid(post->notification_titleid)){
+       snprintf(icon,sizeof(icon),"ux0:app/%s/sce_sys/icon0.png",post->notification_titleid);if(fs_exists(icon))snprintf(j->notification_icon,sizeof(j->notification_icon),"%s",icon);
+      }break;
+     }
+    }
     snprintf(j->name,sizeof(j->name),"Beta: %s",a->name);
     snprintf(j->url,sizeof(j->url),"%s",url);
     snprintf(j->file,sizeof(j->file),"%.40s-%.40s-%.12s.%s",p.slug,a->id,a->sha256,!strcmp(a->type,"vpk")?"vpk":"zip");
@@ -199,6 +213,7 @@ int jobs_add_beta(const char*slug,int asset_index){
     j->size_hint=j->pr.total=a->size;
     set_state(j,J_QUEUED);unlock();return j->id;
 }
+int jobs_add_beta(const char*s,int a){return jobs_add_beta_mode(s,a,0);}
 #endif
 int jobs_add_self(const AppRelease *app) {
     lock();
@@ -740,7 +755,11 @@ static void background_status(Job*j,const LpDataJob*s){
  j->bg_fileonly=(int)s->reserved;
  if(s->state==LP_DATA_WAIT)bg_message(j,BG_MSG_WAIT,0);
  else if(s->state==LP_DATA_VERIFY)bg_message(j,BG_MSG_VERIFY,0);
- else if(state==J_DONE){j->bg_message_kind=BG_MSG_NONE;if(j->bg_fileonly)snprintf(j->msg,sizeof(j->msg),"ux0:Downloads/%s",s->filename);else snprintf(j->msg,sizeof(j->msg),"ux0:data/%s",s->root);j->dl=background_index(j);}
+ else if(state==J_DONE){
+#ifdef WS_BETA_TEST
+ if(lp_beta_job(s))j->bg_beta_report=1;
+#endif
+ j->bg_message_kind=BG_MSG_NONE;if(j->bg_fileonly)snprintf(j->msg,sizeof(j->msg),"ux0:Downloads/%s",s->filename);else snprintf(j->msg,sizeof(j->msg),"ux0:data/%s",s->root);j->dl=background_index(j);}
  else if(state==J_ERROR)bg_message(j,BG_MSG_ERROR,s->result);
  else if(state==J_CANCELED){j->bg_message_kind=BG_MSG_NONE;j->msg[0]=0;}
  else bg_message(j,state==J_EXTRACT?BG_MSG_EXTRACT:state==J_INSTALL?BG_MSG_INSTALL:BG_MSG_QUEUED,0);
@@ -775,7 +794,7 @@ static void background_submit(Job*j){
  set_state(j,J_RESOLVE);bg_message(j,BG_MSG_PREPARING,0);
  LpDataJob job={0};snprintf(job.slug,sizeof(job.slug),"%s",j->slug);snprintf(job.release,sizeof(job.release),"%s",j->version);
  snprintf(job.url,sizeof(job.url),"%s",j->url);snprintf(job.filename,sizeof(job.filename),"%s",j->file);snprintf(job.root,sizeof(job.root),"%s",j->background_root);snprintf(job.sha256,sizeof(job.sha256),"%s",j->background_sha256);
- if(j->kind==JK_VPK){job.reserved=LP_DATA_VPK_FILE;job.root[0]=0;j->bg_fileonly=LP_DATA_VPK_FILE;if(!lp_vpk_name_valid(job.filename))snprintf(job.filename,sizeof(job.filename),"download.vpk");}
+ if(j->kind==JK_VPK||j->kind==JK_BETA_FILE){job.reserved=LP_DATA_VPK_FILE;job.root[0]=0;j->bg_fileonly=LP_DATA_VPK_FILE;if(!lp_vpk_name_valid(job.filename))snprintf(job.filename,sizeof(job.filename),"download.vpk");}
  /* Catalog sizes may be rounded; the verified HTTP response defines total. */
  job.download_index=j->dl;job.total=!strcmp(job.slug,LP_DIAG_SLUG)?LP_DIAG_SIZE:0;
 #ifdef WS_R2_TEST
@@ -785,8 +804,14 @@ static void background_submit(Job*j){
   snprintf(job.sha256,sizeof(job.sha256),"%s",LP_DATA_R2_HASH);
  }
 #endif
+#ifdef WS_BETA_TEST
+ if(j->kind==JK_BETA_FILE){
+  char device[65]={0},credential[65]={0};int valid=beta_credentials(device,credential);memset(credential,0,sizeof(credential));
+  if(!valid||fs_write(WS_DATA "/beta-device",device,64)<0){memset(device,0,sizeof(device));fail(j,"Beta access required");return;}memset(device,0,sizeof(device));job.total=j->size_hint;
+ }
+#endif
  if(j->pr.cancel){set_state(j,J_CANCELED);return;}
- int r=ws_bg_submit(&job,j->name,j->notification_titleid);if(r<0){ws_log("resident: submit failed %08X",(unsigned)r);bg_message(j,BG_MSG_ERROR,r);set_state(j,j->pr.cancel?J_CANCELED:J_ERROR);return;}
+ int r=ws_bg_submit_icon(&job,j->name,j->notification_titleid,j->notification_icon);if(r<0){ws_log("resident: submit failed %08X",(unsigned)r);bg_message(j,BG_MSG_ERROR,r);set_state(j,j->pr.cancel?J_CANCELED:J_ERROR);return;}
  j->background_token=job.token;if(j->pr.cancel)ws_bg_cancel(job.token);
  bg_message(j,BG_MSG_QUEUED,0);set_state(j,J_DOWNLOAD);
 }
@@ -821,6 +846,12 @@ static int worker(SceSize args, void *argp) {
             else {next_resume=UINT64_MAX;for(int i=0;i<MAX_JOBS;i++)if(jobs[i].used&&jobs[i].background&&jobs[i].background_token&&jobs[i].state<J_DONE){bg_message(&jobs[i],BG_MSG_ERROR,resumed);set_state(&jobs[i],J_RESOLVE);}}
         }
         background_refresh();
+#ifdef WS_BETA_TEST
+        for(int i=0;i<MAX_JOBS;i++)if(jobs[i].used&&jobs[i].bg_beta_report){
+         Job*j=&jobs[i];j->bg_beta_report=0;char complete[192];lp_data_path(complete,sizeof(complete),j->background_token,"beta-complete");
+         if(!fs_exists(complete)){LpDataJob record;if(ws_bg_status(j->background_token,&record)>=0&&record.state==LP_DATA_DONE&&lp_beta_job(&record)){char transfer[33];lp_beta_transfer(&record,transfer);net_beta_complete(record.url,record.sha256,transfer);fs_write(complete,"1",1);}}
+        }
+#endif
         Job *j = NULL;
         lock();
         for (int i = 0; i < MAX_JOBS; i++)
