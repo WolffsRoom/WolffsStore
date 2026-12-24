@@ -1,7 +1,9 @@
 # No, I'm not a Human: closed beta installation
 
-Wolff's Store 1.3.30 installs this project's private split package. The public
-post never contains public VPK/data mirrors. Both assets are supplied by the
+Wolff's Store 1.3.30 installs this project's split package. The public website
+also offers VPK/data downloads for manual installation, with a closed beta
+notice before the data download. Playing requires a valid Key and Wi-Fi.
+Automatic installation in the Store continues to obtain both assets from the
 authenticated beta catalog for `no-im-not-a-human` and downloaded through the
 existing verified HTTPS path, pinned size and SHA-256, with transfer accounting.
 Tester permissions and revocation checks remain unchanged.
