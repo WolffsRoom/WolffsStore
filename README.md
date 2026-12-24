@@ -218,3 +218,12 @@ Project artwork, game assets, trademarks, and screenshots belong to their respec
 *Wolff's Room © 2026*
 
 </div>
+
+
+### No, I'm not a Human closed beta installation (v1.3.30)
+
+**Install / Update** prepares the private first-install game data in
+`ux0:data/NotHuman/Media`, then installs the small VPK. Compatible updates keep
+that data and download only the new VPK. A valid Wolff's Store Key and Wi-Fi are
+required. Keep the Store open until installation finishes.
+[Installation and update details](docs/NotHuman-external-data.md).

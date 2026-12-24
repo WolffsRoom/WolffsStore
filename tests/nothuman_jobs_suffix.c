@@ -1,0 +1,26 @@
+static Job job(int data){
+ Job j={0};strcpy(j.slug,"no-im-not-a-human");strcpy(j.version,project.version);
+ BetaAsset*a=&project.assets[data?1:0];
+ snprintf(j.url,sizeof(j.url),BETA_API "/v1/download/%s/%s",j.slug,a->id);
+ strcpy(j.background_sha256,a->sha256);j.size_hint=a->size;return j;
+}
+static void reset(void){downloads_data=downloads_vpk=installs=extracts=records=0;fail_download=fail_extract=fail_media=cancel_download=fail_record=0;access_ok=1;space=4000000000LL;unpacked=1423000000LL;}
+int main(void){
+ strcpy(project.slug,"no-im-not-a-human");strcpy(project.version,"0.20-external-data");project.count=2;
+ strcpy(project.assets[0].id,"vpk");strcpy(project.assets[0].type,"vpk");strcpy(project.assets[0].name,"small.vpk");memset(project.assets[0].sha256,'a',64);project.assets[0].size=35062110;
+ strcpy(project.assets[1].id,"base");strcpy(project.assets[1].type,"data");strcpy(project.assets[1].name,"NotHuman_Data.zip");memset(project.assets[1].sha256,'b',64);project.assets[1].size=557960396;
+ reset();Job j=job(0);run_nothuman_beta(&j);assert(j.state==J_DONE&&downloads_data==1&&downloads_vpk==1&&installs==1&&extracts==1&&records==1);
+ reset();j=job(0);run_nothuman_beta(&j);assert(j.state==J_DONE&&!downloads_data&&downloads_vpk==1&&installs==1&&!extracts);
+ reset();strcpy(project.version,"0.21");project.assets[0].sha256[0]='c';j=job(0);run_nothuman_beta(&j);assert(j.state==J_DONE&&!downloads_data&&installs==1);
+ reset();ready=0;fail_download=1;j=job(0);run_nothuman_beta(&j);assert(j.state==J_ERROR&&!installs&&!extracts&&!downloads_vpk&&!ready);
+ reset();cancel_download=1;j=job(0);run_nothuman_beta(&j);assert(j.state==J_CANCELED&&!installs&&!downloads_vpk);
+ reset();fail_extract=1;j=job(0);run_nothuman_beta(&j);assert(j.state==J_ERROR&&!installs&&!ready);
+ reset();fail_media=1;j=job(0);run_nothuman_beta(&j);assert(j.state==J_ERROR&&!installs&&!ready);
+ reset();fail_record=1;j=job(0);run_nothuman_beta(&j);assert(j.state==J_ERROR&&!installs&&!ready);
+ reset();space=100;j=job(0);run_nothuman_beta(&j);assert(j.state==J_ERROR&&!downloads_data&&!installs);
+ reset();unpacked=5000000000LL;j=job(0);run_nothuman_beta(&j);assert(j.state==J_ERROR&&downloads_data==1&&!extracts&&!installs);
+ reset();access_ok=0;j=job(0);run_nothuman_beta(&j);assert(j.state==J_ERROR&&!downloads_data&&!installs);
+ reset();j=job(0);j.background_sha256[0]='d';run_nothuman_beta(&j);assert(j.state==J_ERROR&&!downloads_data&&!installs);
+ reset();j=job(1);run_nothuman_beta(&j);assert(j.state==J_DONE&&downloads_data==1&&!downloads_vpk&&!installs&&ready);
+ puts("PASS 13 real install-flow cases: first install, data reuse, VPK update, download/extract/manifest/index failures, cancellation, space, revoked access, stale queue and data-only install");
+}

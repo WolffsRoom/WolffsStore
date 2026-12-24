@@ -45,7 +45,7 @@ static void open_beta_key(void);
 #include "re4_texture_signature.h"
 
 #ifndef WS_VERSION
-#define WS_VERSION "1.3.29"
+#define WS_VERSION "1.3.30"
 #endif
 
 /* ================================================================ textos */
@@ -1963,10 +1963,13 @@ static void build_post(int pi) {
             char label[160],sz[24];fmt_size(bp.assets[bi].size,sz,sizeof(sz));
             snprintf(label,sizeof(label),"%s: %s (%s)",!strcmp(bp.assets[bi].type,"vpk")?"VPK":"Data",bp.assets[bi].name,sz);
             yy+=para(keep(label),rx+in,yy,iw,C_WHITE,0,3,0)+8;
-            int bit=button(!strcmp(bp.assets[bi].type,"vpk")?"VPK":"Data",rx+in,yy,iw,1,A_BETA_DL,bi,NULL,-1);
+            const char *action=!strcmp(bp.assets[bi].type,"vpk")?"VPK":"Data";
+            if(!strcmp(p->slug,"no-im-not-a-human"))action=!strcmp(bp.assets[bi].type,"vpk")?(lang==LANG_PT?"Instalar / Atualizar":"Install / Update"):(lang==LANG_PT?"Instalar dados":"Install data");
+            int bit=button(action,rx+in,yy,iw,1,A_BETA_DL,bi,NULL,-1);
             yy+=(bit>=0?items[bit].h:48)+12;
         }
-        yy+=para(lang==LANG_PT?"Arquivos em ux0:Downloads/Beta.":"Files in ux0:Downloads/Beta.",rx+in,yy,iw,C_MUTED,0,3,0)+8;
+        const char *install_note=!strcmp(p->slug,"no-im-not-a-human")?(lang==LANG_PT?"Beta fechada. A primeira instalacao inclui os dados em ux0:data/NotHuman. Atualizacoes compativeis mantem esses dados. Aguarde a instalacao terminar na Store.":"Closed beta. The first installation includes game data in ux0:data/NotHuman. Compatible updates keep those data files. Wait for installation to finish in the Store."):(lang==LANG_PT?"Arquivos em ux0:Downloads/Beta.":"Files in ux0:Downloads/Beta.");
+        yy+=para(install_note,rx+in,yy,iw,C_MUTED,0,6,0)+8;
          if(bp.report){int first=nops;int bit=button("Report Issue",rx+in,yy,iw,0,A_BETA_REPORT,0,NULL,-1);
           for(int oi=first;oi<nops;oi++)if(ops[oi].type==OP_TITLE||ops[oi].type==OP_FRAME)ops[oi].c=ops[oi].cf=C_PROGRESS_LOW;
           yy+=(bit>=0?items[bit].h:48)+12;}
@@ -4033,7 +4036,7 @@ static void activate(int it) {
     case A_BETA_DL:
         if(view==V_POST&&view_post>=0&&view_post<g_nposts){
             BetaProject bp;
-            if(background_downloads&&beta_project(g_posts[view_post].slug,&bp)&&x->arg>=0&&x->arg<bp.count&&!strcmp(bp.assets[x->arg].type,"vpk")){
+            if(background_downloads&&strcmp(g_posts[view_post].slug,"no-im-not-a-human")&&beta_project(g_posts[view_post].slug,&bp)&&x->arg>=0&&x->arg<bp.count&&!strcmp(bp.assets[x->arg].type,"vpk")){
                 data_choice_beta=1;data_choice_post=view_post;data_choice_dl=x->arg;data_choice_row=0;sfx("open");break;
             }
             int id=jobs_add_beta(g_posts[view_post].slug,x->arg);

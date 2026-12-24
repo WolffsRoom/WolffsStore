@@ -84,6 +84,17 @@ static int count_entries(const char *zip, const char *password) {
     return n;
 }
 
+long long inst_archive_bytes(const char *zip){
+ struct archive*a=archive_read_new();struct archive_entry*entry;long long total=0;int r;
+ if(!a)return -1;archive_read_support_format_zip(a);
+ if(archive_read_open_filename(a,zip,65536)!=ARCHIVE_OK){archive_read_free(a);return -1;}
+ while((r=archive_read_next_header(a,&entry))==ARCHIVE_OK){
+  long long n=archive_entry_size(entry);
+  if(n<0||n>INT64_MAX-total){total=-1;break;}total+=n;archive_read_data_skip(a);
+ }
+ if(r!=ARCHIVE_EOF)total=-1;archive_read_free(a);return total;
+}
+
 /* ZIP/WinZip-AES extraction through libzip. The VitaSDK libzip build has
  * OpenSSL AES/HMAC enabled; libarchive's ZIP reader is retained only for
  * non-ZIP formats (RAR/RAR5). ZIP entries are always written to staging. */

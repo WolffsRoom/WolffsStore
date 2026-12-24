@@ -1,0 +1,69 @@
+# No, I'm not a Human: closed beta installation
+
+Wolff's Store 1.3.30 installs this project's private split package. The public
+post never contains public VPK/data mirrors. Both assets are supplied by the
+authenticated beta catalog for `no-im-not-a-human` and downloaded through the
+existing verified HTTPS path, pinned size and SHA-256, with transfer accounting.
+Tester permissions and revocation checks remain unchanged.
+
+Select **Install / Update** in the project's **BETA TESTING** section. The Store
+worker stays responsive while it prepares the first-install data, then installs
+the small VPK. This coordinated flow runs inside the Store rather than sending
+the VPK alone to LiveArea. Keep the Store open until it finishes. Other projects'
+existing foreground and LiveArea modes are unchanged.
+
+## First installation
+
+The project manifest must contain the current VPK plus exactly one `data` asset
+named `NotHuman_Data.zip`. The archive contains `NotHuman/Media/...` and a valid
+`NotHuman/data-manifest.tsv` using the game's `NH_DATA_V1` format.
+
+The Store downloads and verifies the data archive, checks its actual unpacked
+size against free storage, and extracts it to a disposable staging directory.
+It checks the file manifest and each changed file's size and SHA-256, preparing
+all replacements before touching active files. Verified staged files are moved
+on the same volume, avoiding a second full copy of the extracted game. Existing
+files are backed up during replacement and interrupted work can recover.
+Unlisted user files, saves and Wolff's Store credentials are preserved.
+
+Only after success does it commit `.wolffs-store-files.tsv` and
+`.wolffs-store-base` inside `ux0:data/NotHuman`. The latter records the **data
+archive SHA-256**, not the VPK version. The verification cache is compatible
+with the game's startup checker. Finally it downloads and installs the VPK
+through the existing native promoter. An error or cancellation during data
+preparation prevents VPK installation. Retrying after a VPK download/install
+failure reuses the already prepared data.
+
+The data-only button uses the same preparation path; it does not install the
+application. Completed jobs are registered as installed VPK/data, rather than
+uninstalled files in Downloads/Beta.
+
+## Compatible updates
+
+Keep the **identical data asset** (same archive SHA-256) in the private project
+manifest. Change the VPK asset/version as needed. If the baseline marker is
+valid and all listed files still exist, the Store skips the data download and
+installs only the new VPK. File size changes made by a later cumulative VPK
+delta do not invalidate the baseline marker. The game verifies its current
+content and applies the VPK's embedded changed-file payload before Unity opens.
+
+The Store's warm presence check is not a content-integrity or access-control
+check. Missing files, an invalid index or a different data archive require
+preparing data again. The game validates current content separately. Existing
+manual installations without a Store baseline marker prepare data once when
+first managed through this flow. If changing the baseline archive, publish a
+matching cumulative VPK and explain the prerequisite in the beta notes.
+
+## Validation
+
+The real file transaction implementation is exercised by
+`tests/nothuman_media_driver.c` and `tests/test_nothuman_media.py`, including
+baseline caching, changed-size VPK deltas, missing files, interrupted updates,
+invalid manifests, cancellation and preservation of user files.
+
+`tests/generate_nothuman_jobs.py` compiles the actual job orchestration against
+test transport/storage boundaries. It covers first installation, data reuse,
+VPK-only updates, failures, cancellation, free-space checks, revoked access,
+stale queued metadata and data-only installation. These tests do not use a
+real tester Key. A successful real authenticated installation on physical Vita
+still needs hardware validation.

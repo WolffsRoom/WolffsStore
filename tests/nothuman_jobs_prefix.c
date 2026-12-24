@@ -1,0 +1,42 @@
+#define WS_BETA_TEST 1
+#include "jobs.h"
+#include "beta.h"
+#include "install.h"
+#include "media_install.h"
+#include "fsutil.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#define SCE_SHELL_UTIL_LOCK_TYPE_PS_BTN 1
+static BetaProject project;
+static int access_ok=1,ready,downloads_data,downloads_vpk,installs,extracts,records,fail_download,fail_extract,fail_media,cancel_download,fail_record;
+static long long space=4000000000LL,unpacked=1423000000LL;
+static void set_state(Job*j,int s){j->state=s;}
+static void fail(Job*j,const char*s){j->state=j->pr.cancel?J_CANCELED:J_ERROR;snprintf(j->msg,sizeof(j->msg),"%s",s);}
+static int check_space(Job*j,double factor){(void)j;(void)factor;return 1;}
+int beta_project(const char*s,BetaProject*p){if(!access_ok||strcmp(s,project.slug))return 0;*p=project;return 1;}
+int fs_exists(const char*p){(void)p;return 0;}
+void fs_mkdir_p(const char*p){(void)p;}
+void fs_rm_rf(const char*p){assert(!strcmp(p,WS_DL "/nothuman-stage"));}
+long long fs_free_space(const char*p){assert(!strcmp(p,"ux0:"));return space;}
+int sceIoRemove(const char*p){(void)p;return 0;}
+void sceShellUtilLock(int x){(void)x;}
+void sceShellUtilUnlock(int x){(void)x;}
+int ws_media_ready(const char*r,const char*h){assert(!strcmp(r,"ux0:data/NotHuman")&&strlen(h)==64);return ready;}
+int ws_media_record_base(const char*p,const char*r,const char*h){(void)p;(void)r;(void)h;records++;if(fail_record)return -1;ready=1;return 0;}
+int ws_media_install(const char*p,const char*r,uint64_t f,WsMediaProgress progress,volatile int*c,int move,char e[512]){
+ (void)f;(void)c;assert(!strcmp(p,WS_DL "/nothuman-stage/NotHuman")&&!strcmp(r,"ux0:data/NotHuman")&&move);
+ progress("Checking game data",1,1);if(fail_media){strcpy(e,"Invalid manifest");return -1;}return 0;
+}
+int net_beta_download(const char*u,const char*p,NetProgress*pr,long long size,const char*h,char t[33]){
+ (void)p;assert(strlen(h)==64&&size>0&&strstr(u,BETA_API "/v1/download/no-im-not-a-human/"));
+ if(strstr(u,"/base"))downloads_data++;else downloads_vpk++;
+ if(cancel_download){pr->cancel=1;return NET_CANCELED;}strcpy(t,"0123456789abcdef0123456789abcdef");return fail_download?NET_ERR:NET_OK;
+}
+void net_beta_complete(const char*u,const char*h,const char*t){(void)u;(void)h;assert(strlen(t)==32);}
+const char*net_error(void){return "network error";}
+long long inst_archive_bytes(const char*p){(void)p;return unpacked;}
+int inst_extract(const char*a,const char*b,const char**c,int d,NetProgress*pr){(void)a;(void)b;(void)c;(void)d;(void)pr;extracts++;return fail_extract?-1:0;}
+int inst_install_vpk(const char*p,NetProgress*pr,volatile int*phase){(void)p;(void)pr;(void)phase;assert(ready);installs++;return 0;}
+const char*inst_error(void){return "archive error";}
+const char*inst_last_titleid(void){return "NHVT00001";}
