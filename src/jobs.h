@@ -50,7 +50,7 @@ void jobs_init(void);
 void jobs_set_language(int lang);
 #ifdef WS_BETA_TEST
 int jobs_add_beta(const char*slug,int asset_index);
-int jobs_add_nothuman_public(int kind);
+int jobs_add_nothuman_public(int kind); /* 0: VPK only, 1: data only, 2: coordinated install/update */
 int jobs_add_beta_mode(const char*slug,int asset_index,int background);
 #endif
 int jobs_add_background(const Post *p,int dl,const char *title);

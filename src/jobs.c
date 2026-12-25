@@ -221,12 +221,12 @@ int jobs_add_beta_mode(const char*slug,int asset_index,int background){
 }
 int jobs_add_beta(const char*s,int a){return jobs_add_beta_mode(s,a,0);}
 int jobs_add_nothuman_public(int kind){
- if(kind<0||kind>1)return -1;
+ if(kind<0||kind>2)return -1;
  lock();
  for(int i=0;i<MAX_JOBS;i++)if(jobs[i].used&&jobs[i].state<J_DONE&&!strcmp(jobs[i].slug,"no-im-not-a-human")&&jobs[i].dl==kind){int id=jobs[i].id;unlock();return id;}
  Job*j=slot();if(!j){unlock();return -1;}
  j->kind=JK_NH_PUBLIC;j->dl=kind;snprintf(j->slug,sizeof(j->slug),"no-im-not-a-human");
- snprintf(j->name,sizeof(j->name),"NotHuman: %s",kind?"Game data":"Install / Update");snprintf(j->file,sizeof(j->file),"%s",kind?"NotHuman_Data.zip":"NotHuman.vpk");
+ snprintf(j->name,sizeof(j->name),"NotHuman: %s",kind==1?"Game data":kind==2?"Install / Update":"VPK");snprintf(j->file,sizeof(j->file),"%s",kind==1?"NotHuman_Data.zip":"NotHuman.vpk");
  set_state(j,J_QUEUED);unlock();return j->id;
 }
 #endif
@@ -482,6 +482,7 @@ static void media_progress(const char *label,unsigned done,unsigned total){
 static int private_asset(Job*j,const BetaAsset*a,const char*path,const char*public_url){
  char url[512],transfer[33]={0};
  snprintf(url,sizeof(url),BETA_API "/v1/download/%s/%s",j->slug,a->id);
+ snprintf(j->name,sizeof(j->name),"NotHuman: %s",!strcmp(a->type,"vpk")?"VPK":"Game data");
  set_state(j,J_DOWNLOAD);j->pr.done=0;j->pr.total=a->size;j->pr.speed=0;
  int r=public_url?net_nothuman_download(public_url,path,&j->pr,a->size,a->sha256):net_beta_download(url,path,&j->pr,a->size,a->sha256,transfer);
  if(r!=NET_OK||j->pr.cancel){sceIoRemove(path);fail(j,j->pr.cancel?"Canceled":net_error());return -1;}
@@ -495,8 +496,8 @@ static void run_nothuman_install(Job*j,int public_download){
  char url[512],public_urls[2][512];
  if(public_download){
   set_state(j,J_RESOLVE);if(nh_public_project(&p,public_urls)<0){fail(j,"Game download information unavailable. Retry after refreshing the Store.");return;}
-  if(j->dl<0||j->dl>1){fail(j,"Invalid game download selection.");return;}
-  selected=&p.assets[j->dl];data=&p.assets[1];j->size_hint=selected->size;snprintf(j->version,sizeof(j->version),"%s",p.version);
+  if(j->dl<0||j->dl>2){fail(j,"Invalid game download selection.");return;}
+  selected=&p.assets[j->dl==1?1:0];data=&p.assets[1];j->size_hint=selected->size;snprintf(j->version,sizeof(j->version),"%s",p.version);
  }else{
  if(!beta_project(j->slug,&p)){fail(j,"Refresh Wolff's Store beta access.");return;}
  for(int i=0;i<p.count;i++){
@@ -507,7 +508,7 @@ static void run_nothuman_install(Job*j,int public_download){
  if(!selected||!data||strcmp(p.version,j->version)){fail(j,"Beta build changed. Refresh the project and retry.");return;}
  }
  if(j->pr.cancel){fail(j,"Canceled");return;}
- if(!ws_media_ready(root,data->sha256)){
+ if((!public_download||j->dl!=0)&&!ws_media_ready(root,data->sha256)){
   long long free_b=fs_free_space("ux0:");
   if(free_b>=0&&free_b<data->size+16*1024*1024){fail(j,"Not enough free space for the game-data download.");return;}
   fs_mkdir_p(WS_DL);

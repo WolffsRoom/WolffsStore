@@ -46,7 +46,7 @@ static void open_beta_key(void);
 #include "re4_texture_signature.h"
 
 #ifndef WS_VERSION
-#define WS_VERSION "1.3.31"
+#define WS_VERSION "1.3.32"
 #endif
 
 /* ================================================================ textos */
@@ -1945,15 +1945,22 @@ static void build_post(int pi) {
         int bg = box_begin(rx, ry, rw);
         float yy = ry + in;
         yy += heading(TXT(S_DOWNLOADS), rx + in, yy, rw - 2 * in, 2, C_WHITE, 0, 0, 1, 24) + 16;
+        int nh_files=0;
         for (int i = 0; i < t->nlinks; i++) {
             int action=A_URL,arg=0;
 #ifdef WS_BETA_TEST
             int native=nh_public_link_type(p->slug,t->links[i].b);
-            if(native>=0){action=A_NH_PUBLIC;arg=native;}
+            if(native>=0){action=A_NH_PUBLIC;arg=native;nh_files|=1<<native;}
 #endif
             int it = button(t->links[i].a, rx + in, yy, rw - 2 * in, i == 0, action, arg, t->links[i].b, -1);
             yy += (it >= 0 ? items[it].h : 48) + 12;
         }
+#ifdef WS_BETA_TEST
+        if(nh_files==3){
+            int it=button(lang==LANG_PT?"Instalar / Atualizar jogo":"Install / Update game",rx+in,yy,rw-2*in,1,A_NH_PUBLIC,2,NULL,-1);
+            yy+=(it>=0?items[it].h:48)+12;
+        }
+#endif
         ry += box_end(bg, rx, ry, rw, yy - 12) + 36;
         pop_range(bg, box_pop);
         box_pop += .1;
@@ -4048,7 +4055,7 @@ static void activate(int it) {
     switch (x->act) {
 #ifdef WS_BETA_TEST
     case A_NH_PUBLIC:
-        if(view==V_POST&&view_post>=0&&view_post<g_nposts&&x->arg>=0&&x->arg<=1){
+        if(view==V_POST&&view_post>=0&&view_post<g_nposts&&x->arg>=0&&x->arg<=2){
             data_choice_beta=2;data_choice_post=view_post;data_choice_dl=x->arg;data_choice_row=0;sfx("open");
         }
         break;
@@ -5297,8 +5304,9 @@ static void draw_data_choice(void) {
         title_draw(labels[i], bx + (286 - title_width(labels[i], 2)) / 2, by + 27, 2, fg);
     }
     if(closed_beta){
-        body_draw(lang==LANG_PT?"Dados: 558 MB; 1,42 GB extraidos.":"Data: 558 MB; 1.42 GB extracted.",x+34,y+218,C_MUTED);
-        body_draw(lang==LANG_PT?"A Store reaproveita os dados instalados.":"The Store reuses installed game data.",x+34,y+244,C_SOFT);
+        const char *detail=data_choice_dl==0?(lang==LANG_PT?"VPK: 35 MB. Nao baixa os dados.":"VPK: 35 MB. Does not download game data."):data_choice_dl==1?(lang==LANG_PT?"Somente dados: 558 MB; 1,42 GB extraidos.":"Data only: 558 MB; 1.42 GB extracted."):(lang==LANG_PT?"VPK + dados necessarios (35 + 558 MB).":"VPK + required game data (35 + 558 MB).");
+        body_draw(detail,x+34,y+218,C_MUTED);
+        body_draw(data_choice_dl==0?(lang==LANG_PT?"Os dados precisam ser instalados a parte.":"Game data must be installed separately."):(lang==LANG_PT?"A Store reaproveita os dados instalados.":"The Store reuses installed game data."),x+34,y+244,C_SOFT);
         body_draw(lang==LANG_PT?"X confirma   O cancela":"X confirms   O cancels",x+34,y+270,C_SOFT);
         return;
     }

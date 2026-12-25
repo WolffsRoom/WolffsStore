@@ -89,3 +89,18 @@ Publishing a compatible game update requires updating this public manifest
 alongside the exact public file routes. Preserve the unchanged data archive's
 SHA-256 so existing installations skip the large data download. No Store
 rebuild is required to learn a new package version from that manifest.
+
+
+## Separate file actions (1.3.32)
+
+- **Download VPK** transfers and installs only the roughly 35 MB VPK. It does
+  not prepare or download game data, even when that data is missing. Install
+  data separately before playing, or use the combined action.
+- **Download data** prepares only the data archive. It never transfers or
+  installs a VPK.
+- **Install / Update game** is a separate public action. It prepares missing
+  data and then installs the VPK; compatible updates reuse the data.
+
+The confirmation identifies the selected action and its download size. The
+queue names each active file as VPK or Game data. Existing manually copied data
+can be reused by choosing VPK only, without forcing a Store data installation.

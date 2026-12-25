@@ -4,7 +4,7 @@ static Job job(int data){
  snprintf(j.url,sizeof(j.url),BETA_API "/v1/download/%s/%s",j.slug,a->id);
  strcpy(j.background_sha256,a->sha256);j.size_hint=a->size;return j;
 }
-static void reset(void){public_transfers=private_transfers=beta_lookups=manifest_fail=0;downloads_data=downloads_vpk=installs=extracts=records=0;fail_download=fail_extract=fail_media=cancel_download=fail_record=0;access_ok=1;space=4000000000LL;unpacked=1423000000LL;}
+static void reset(void){last_transfer_kind=-1;standalone_vpk=public_transfers=private_transfers=beta_lookups=manifest_fail=0;downloads_data=downloads_vpk=installs=extracts=records=0;fail_download=fail_extract=fail_media=cancel_download=fail_record=0;access_ok=1;space=4000000000LL;unpacked=1423000000LL;}
 int main(void){
  strcpy(project.slug,"no-im-not-a-human");strcpy(project.version,"0.20-external-data");project.count=2;
  strcpy(project.assets[0].id,"vpk");strcpy(project.assets[0].type,"vpk");strcpy(project.assets[0].name,"small.vpk");memset(project.assets[0].sha256,'a',64);project.assets[0].size=35062110;
@@ -23,9 +23,10 @@ int main(void){
  reset();j=job(0);j.background_sha256[0]='d';run_nothuman_beta(&j);assert(j.state==J_ERROR&&!downloads_data&&!installs);
  reset();j=job(1);run_nothuman_beta(&j);assert(j.state==J_DONE&&downloads_data==1&&!downloads_vpk&&!installs&&ready);
  puts("PASS 13 real install-flow cases: first install, data reuse, VPK update, download/extract/manifest/index failures, cancellation, space, revoked access, stale queue and data-only install");
- reset();ready=0;access_ok=0;j=job(0);j.kind=JK_NH_PUBLIC;j.dl=0;run_nothuman_install(&j,1);assert(j.state==J_DONE&&downloads_data==1&&downloads_vpk==1&&public_transfers==2&&!private_transfers&&!beta_lookups&&installs==1);
- reset();access_ok=0;j=job(0);j.dl=0;run_nothuman_install(&j,1);assert(j.state==J_DONE&&!downloads_data&&downloads_vpk==1&&public_transfers==1&&!beta_lookups);
+ reset();ready=0;access_ok=0;standalone_vpk=1;j=job(0);j.kind=JK_NH_PUBLIC;j.dl=0;run_nothuman_install(&j,1);assert(j.state==J_DONE&&!downloads_data&&downloads_vpk==1&&public_transfers==1&&!private_transfers&&!beta_lookups&&installs==1&&!extracts&&!records);
  reset();ready=0;access_ok=0;j=job(1);j.dl=1;run_nothuman_install(&j,1);assert(j.state==J_DONE&&downloads_data==1&&!downloads_vpk&&!installs&&!beta_lookups);
+ reset();ready=0;access_ok=0;j=job(0);j.dl=2;run_nothuman_install(&j,1);assert(j.state==J_DONE&&downloads_data==1&&downloads_vpk==1&&public_transfers==2&&!beta_lookups&&installs==1);
+ reset();access_ok=0;j=job(0);j.dl=2;run_nothuman_install(&j,1);assert(j.state==J_DONE&&!downloads_data&&downloads_vpk==1&&installs==1);
  reset();manifest_fail=1;j=job(0);j.dl=0;run_nothuman_install(&j,1);assert(j.state==J_ERROR&&!public_transfers&&!private_transfers&&!installs);
- puts("PASS public Store installs without beta login: first install, VPK-only update, data-only install, manifest failure; authenticated beta path preserved");
+ puts("PASS independent public buttons: VPK never downloads data even on a fresh install; data never downloads VPK; combined install prepares both; combined update reuses data");
 }
