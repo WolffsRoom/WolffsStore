@@ -1,6 +1,7 @@
 #ifdef WS_BETA_TEST
 #include "beta.h"
 #include "media_install.h"
+#include "nothuman_public.h"
 #endif
 #include "jobs.h"
 #include "background_data.h"
@@ -219,6 +220,15 @@ int jobs_add_beta_mode(const char*slug,int asset_index,int background){
     set_state(j,J_QUEUED);unlock();return j->id;
 }
 int jobs_add_beta(const char*s,int a){return jobs_add_beta_mode(s,a,0);}
+int jobs_add_nothuman_public(int kind){
+ if(kind<0||kind>1)return -1;
+ lock();
+ for(int i=0;i<MAX_JOBS;i++)if(jobs[i].used&&jobs[i].state<J_DONE&&!strcmp(jobs[i].slug,"no-im-not-a-human")&&jobs[i].dl==kind){int id=jobs[i].id;unlock();return id;}
+ Job*j=slot();if(!j){unlock();return -1;}
+ j->kind=JK_NH_PUBLIC;j->dl=kind;snprintf(j->slug,sizeof(j->slug),"no-im-not-a-human");
+ snprintf(j->name,sizeof(j->name),"NotHuman: %s",kind?"Game data":"Install / Update");snprintf(j->file,sizeof(j->file),"%s",kind?"NotHuman_Data.zip":"NotHuman.vpk");
+ set_state(j,J_QUEUED);unlock();return j->id;
+}
 #endif
 int jobs_add_self(const AppRelease *app) {
     lock();
@@ -469,20 +479,25 @@ static Job *media_job;
 static void media_progress(const char *label,unsigned done,unsigned total){
  if(media_job){media_job->pr.done=done;media_job->pr.total=total;snprintf(media_job->msg,sizeof(media_job->msg),"%s",label);}
 }
-static int private_asset(Job*j,const BetaAsset*a,const char*path){
+static int private_asset(Job*j,const BetaAsset*a,const char*path,const char*public_url){
  char url[512],transfer[33]={0};
  snprintf(url,sizeof(url),BETA_API "/v1/download/%s/%s",j->slug,a->id);
  set_state(j,J_DOWNLOAD);j->pr.done=0;j->pr.total=a->size;j->pr.speed=0;
- int r=net_beta_download(url,path,&j->pr,a->size,a->sha256,transfer);
+ int r=public_url?net_nothuman_download(public_url,path,&j->pr,a->size,a->sha256):net_beta_download(url,path,&j->pr,a->size,a->sha256,transfer);
  if(r!=NET_OK||j->pr.cancel){sceIoRemove(path);fail(j,j->pr.cancel?"Canceled":net_error());return -1;}
  if(transfer[0])net_beta_complete(url,a->sha256,transfer);
  return 0;
 }
-static void run_nothuman_beta(Job*j){
+static void run_nothuman_install(Job*j,int public_download){
  BetaProject p;const BetaAsset *selected=NULL,*data=NULL;
  const char *root="ux0:data/NotHuman",*stage=WS_DL "/nothuman-stage";
  const char *data_zip=WS_DL "/nothuman-data.zip",*vpk=WS_DL "/nothuman.vpk";
- char url[512];
+ char url[512],public_urls[2][512];
+ if(public_download){
+  set_state(j,J_RESOLVE);if(nh_public_project(&p,public_urls)<0){fail(j,"Game download information unavailable. Retry after refreshing the Store.");return;}
+  if(j->dl<0||j->dl>1){fail(j,"Invalid game download selection.");return;}
+  selected=&p.assets[j->dl];data=&p.assets[1];j->size_hint=selected->size;snprintf(j->version,sizeof(j->version),"%s",p.version);
+ }else{
  if(!beta_project(j->slug,&p)){fail(j,"Refresh Wolff's Store beta access.");return;}
  for(int i=0;i<p.count;i++){
   const BetaAsset*a=&p.assets[i];snprintf(url,sizeof(url),BETA_API "/v1/download/%s/%s",p.slug,a->id);
@@ -490,12 +505,14 @@ static void run_nothuman_beta(Job*j){
   if(!strcmp(a->type,"data")&&!strcmp(a->name,"NotHuman_Data.zip")){if(data){fail(j,"Ambiguous beta data package.");return;}data=a;}
  }
  if(!selected||!data||strcmp(p.version,j->version)){fail(j,"Beta build changed. Refresh the project and retry.");return;}
+ }
+ if(j->pr.cancel){fail(j,"Canceled");return;}
  if(!ws_media_ready(root,data->sha256)){
   long long free_b=fs_free_space("ux0:");
   if(free_b>=0&&free_b<data->size+16*1024*1024){fail(j,"Not enough free space for the game-data download.");return;}
   fs_mkdir_p(WS_DL);
   snprintf(j->msg,sizeof(j->msg),"Downloading first-install game data");
-  if(private_asset(j,data,data_zip)<0)return;
+  if(private_asset(j,data,data_zip,public_download?public_urls[1]:NULL)<0)return;
   long long unpacked=inst_archive_bytes(data_zip);free_b=fs_free_space("ux0:");
   if(unpacked<0||(free_b>=0&&(unpacked>INT64_MAX-16*1024*1024||free_b<unpacked+16*1024*1024))){sceIoRemove(data_zip);fail(j,unpacked<0?"Invalid data archive.":"Not enough free space to extract game data.");return;}
   set_state(j,J_EXTRACT);snprintf(j->msg,sizeof(j->msg),"Preparing game data");
@@ -512,7 +529,7 @@ static void run_nothuman_beta(Job*j){
  if(strcmp(selected->type,"vpk")){j->kind=JK_DATA;j->dl=1;snprintf(j->msg,sizeof(j->msg),"ux0:data/NotHuman");set_state(j,J_DONE);return;}
  if(j->pr.cancel){fail(j,"Canceled");return;}
  if(!check_space(j,2.2))return;
- if(private_asset(j,selected,vpk)<0)return;
+ if(private_asset(j,selected,vpk,public_download?public_urls[0]:NULL)<0)return;
  set_state(j,J_EXTRACT);j->pr.done=0;
  sceShellUtilLock(SCE_SHELL_UTIL_LOCK_TYPE_PS_BTN);
  int result=inst_install_vpk(vpk,&j->pr,&j->phase);
@@ -520,10 +537,12 @@ static void run_nothuman_beta(Job*j){
  if(result<0){fail(j,inst_error());return;}
  j->kind=JK_VPK;j->dl=0;snprintf(j->msg,sizeof(j->msg),"ux0:app/%s",inst_last_titleid());set_state(j,J_DONE);
 }
+static void run_nothuman_beta(Job*j){run_nothuman_install(j,0);}
 #endif
 
 static void run(Job *j) {
 #ifdef WS_BETA_TEST
+    if(j->kind==JK_NH_PUBLIC){run_nothuman_install(j,1);return;}
     if(j->kind==JK_BETA_FILE){
         if(!strcmp(j->slug,"no-im-not-a-human")){run_nothuman_beta(j);return;}
         if(!check_space(j,1.05))return;

@@ -3,6 +3,7 @@
 #include "beta.h"
 #include "install.h"
 #include "media_install.h"
+#include "nothuman_public.h"
 #include "fsutil.h"
 #include <assert.h>
 #include <stdio.h>
@@ -11,10 +12,17 @@
 static BetaProject project;
 static int access_ok=1,ready,downloads_data,downloads_vpk,installs,extracts,records,fail_download,fail_extract,fail_media,cancel_download,fail_record;
 static long long space=4000000000LL,unpacked=1423000000LL;
+static int public_transfers,private_transfers,beta_lookups,manifest_fail;
 static void set_state(Job*j,int s){j->state=s;}
 static void fail(Job*j,const char*s){j->state=j->pr.cancel?J_CANCELED:J_ERROR;snprintf(j->msg,sizeof(j->msg),"%s",s);}
 static int check_space(Job*j,double factor){(void)j;(void)factor;return 1;}
-int beta_project(const char*s,BetaProject*p){if(!access_ok||strcmp(s,project.slug))return 0;*p=project;return 1;}
+int beta_project(const char*s,BetaProject*p){beta_lookups++;if(!access_ok||strcmp(s,project.slug))return 0;*p=project;return 1;}
+int nh_public_project(BetaProject*p,char urls[2][512]){if(manifest_fail)return -1;*p=project;strcpy(urls[0],"https://downloads.wolffsroom.store/v1/download/nothuman/0.20-bootfix1/NoNotHuman-Vita-v0.20-ExternalData.vpk");strcpy(urls[1],"https://downloads.wolffsroom.store/v1/download/nothuman/0.20/NotHuman_Data.zip");return 0;}
+int net_nothuman_download(const char*u,const char*p,NetProgress*pr,long long size,const char*h){
+ (void)p;assert(strstr(u,"https://downloads.wolffsroom.store/")&&size>0&&strlen(h)==64);public_transfers++;
+ if(strstr(u,"NotHuman_Data.zip"))downloads_data++;else downloads_vpk++;
+ if(cancel_download){pr->cancel=1;return NET_CANCELED;}return fail_download?NET_ERR:NET_OK;
+}
 int fs_exists(const char*p){(void)p;return 0;}
 void fs_mkdir_p(const char*p){(void)p;}
 void fs_rm_rf(const char*p){assert(!strcmp(p,WS_DL "/nothuman-stage"));}
@@ -29,6 +37,7 @@ int ws_media_install(const char*p,const char*r,uint64_t f,WsMediaProgress progre
  progress("Checking game data",1,1);if(fail_media){strcpy(e,"Invalid manifest");return -1;}return 0;
 }
 int net_beta_download(const char*u,const char*p,NetProgress*pr,long long size,const char*h,char t[33]){
+ private_transfers++;
  (void)p;assert(strlen(h)==64&&size>0&&strstr(u,BETA_API "/v1/download/no-im-not-a-human/"));
  if(strstr(u,"/base"))downloads_data++;else downloads_vpk++;
  if(cancel_download){pr->cancel=1;return NET_CANCELED;}strcpy(t,"0123456789abcdef0123456789abcdef");return fail_download?NET_ERR:NET_OK;

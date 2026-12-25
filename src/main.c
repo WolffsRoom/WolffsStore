@@ -38,6 +38,7 @@
 #include "polls.h"
 #ifdef WS_BETA_TEST
 #include "beta.h"
+#include "nothuman_public.h"
 static void open_beta_key(void);
 #endif
 #include "vpk_version.h"
@@ -45,7 +46,7 @@ static void open_beta_key(void);
 #include "re4_texture_signature.h"
 
 #ifndef WS_VERSION
-#define WS_VERSION "1.3.30"
+#define WS_VERSION "1.3.31"
 #endif
 
 /* ================================================================ textos */
@@ -279,7 +280,7 @@ enum { OP_RECT, OP_FRAME, OP_TITLE, OP_BODY, OP_TEX, OP_HALO, OP_BAR, OP_STAGE, 
        OP_BADGE, OP_DLJOB, OP_JOBROW, OP_WARN, OP_HLABEL, OP_ICON, OP_TROPHY, OP_DECK_CARD };
 enum { A_NONE, A_POST, A_PEEK, A_ALL, A_HOME, A_BACK, A_URL, A_SHOT, A_TOP, A_START,
        A_SYNC, A_DLS, A_LANG, A_SOUND, A_DL, A_CANCEL, A_CLEAR, A_SETTINGS, A_SEARCH, A_SEARCHBOX, A_REGUPD, A_VIDEO, A_LAUNCH,
-       A_POLL_CHOOSE, A_POLL_SEND, A_CAT_FILTER, A_DECK_CARD, A_DECK_ARROW, A_BETA_DL, A_BETA_REPORT, A_PAUSE, A_INSTALL_READY };
+       A_POLL_CHOOSE, A_POLL_SEND, A_CAT_FILTER, A_DECK_CARD, A_DECK_ARROW, A_BETA_DL, A_BETA_REPORT, A_PAUSE, A_INSTALL_READY, A_NH_PUBLIC };
 
 typedef struct {
     int type, item, scale, bold;
@@ -1945,7 +1946,12 @@ static void build_post(int pi) {
         float yy = ry + in;
         yy += heading(TXT(S_DOWNLOADS), rx + in, yy, rw - 2 * in, 2, C_WHITE, 0, 0, 1, 24) + 16;
         for (int i = 0; i < t->nlinks; i++) {
-            int it = button(t->links[i].a, rx + in, yy, rw - 2 * in, i == 0, A_URL, 0, t->links[i].b, -1);
+            int action=A_URL,arg=0;
+#ifdef WS_BETA_TEST
+            int native=nh_public_link_type(p->slug,t->links[i].b);
+            if(native>=0){action=A_NH_PUBLIC;arg=native;}
+#endif
+            int it = button(t->links[i].a, rx + in, yy, rw - 2 * in, i == 0, action, arg, t->links[i].b, -1);
             yy += (it >= 0 ? items[it].h : 48) + 12;
         }
         ry += box_end(bg, rx, ry, rw, yy - 12) + 36;
@@ -3271,6 +3277,15 @@ static void close_data_choice(int accept) {
     if (data_choice_post < 0) return;
     int pi = data_choice_post, di = data_choice_dl, background = data_choice_row == 1, beta = data_choice_beta;
     data_choice_beta=0;
+#ifdef WS_BETA_TEST
+    if(beta==2){
+        data_choice_post=data_choice_dl=-1;
+        if(!accept||background){sfx("back");return;}
+        int id=jobs_add_nothuman_public(di);
+        if(id>=0){sfx("download");go(V_DLS,0);}else toast("Download queue unavailable");
+        return;
+    }
+#endif
     if(accept&&background&&ws_vdb_request()){data_choice_post=data_choice_dl=-1;return;}
     data_choice_post = data_choice_dl = -1;
     if (!accept) { sfx("back"); return; }
@@ -4032,6 +4047,11 @@ static void activate(int it) {
     pressed_t0 = now_s;
     switch (x->act) {
 #ifdef WS_BETA_TEST
+    case A_NH_PUBLIC:
+        if(view==V_POST&&view_post>=0&&view_post<g_nposts&&x->arg>=0&&x->arg<=1){
+            data_choice_beta=2;data_choice_post=view_post;data_choice_dl=x->arg;data_choice_row=0;sfx("open");
+        }
+        break;
     case A_BETA_REPORT: report_begin(); break;
     case A_BETA_DL:
         if(view==V_POST&&view_post>=0&&view_post<g_nposts){
@@ -5261,12 +5281,13 @@ static void draw_data_choice(void) {
     halo_draw(x - 16, y - 16, w + 32, h + 32, 0, 1);
     vita2d_draw_rectangle(x, y, w, h, C_PANEL);
     frame_rect(x, y, w, h, 4, C_WHITE);
-    const char *heading = lang == LANG_PT ? "COMO BAIXAR?" : "HOW TO DOWNLOAD?";
+    int closed_beta=data_choice_beta==2;
+    const char *heading = closed_beta?(lang==LANG_PT?"BETA FECHADA":"CLOSED BETA"):(lang == LANG_PT ? "COMO BAIXAR?" : "HOW TO DOWNLOAD?");
     title_draw(heading, x + (w - title_width(heading, 2)) / 2, y + 26, 2, C_WHITE);
-    body_draw(lang == LANG_PT ? "Escolha onde o download deve continuar." :
-                                "Choose where the download should continue.", x + 34, y + 82, C_MUTED);
-    const char *labels[2] = {lang == LANG_PT ? "NA LOJA" : "IN STORE",
-                             lang == LANG_PT ? "SEGUNDO PLANO" : "IN BACKGROUND"};
+    body_draw(closed_beta?(lang==LANG_PT?"Para jogar: Key valida e Wi-Fi.":"Playing requires a valid Key and Wi-Fi."):(lang == LANG_PT ? "Escolha onde o download deve continuar." : "Choose where the download should continue."), x + 34, y + 82, C_MUTED);
+    if(closed_beta)body_draw(lang==LANG_PT?"Baixar nao concede acesso a Beta.":"Downloading does not grant beta access.",x+34,y+106,C_TEXT);
+    const char *labels[2] = {closed_beta?(lang==LANG_PT?"CONTINUAR":"CONTINUE"):(lang == LANG_PT ? "NA LOJA" : "IN STORE"),
+                             closed_beta?(lang==LANG_PT?"CANCELAR":"CANCEL"):(lang == LANG_PT ? "SEGUNDO PLANO" : "IN BACKGROUND")};
     for (int i = 0; i < 2; ++i) {
         WsDownloadChoiceRect hit=ws_download_choice_rect(i);float bx=hit.x,by=hit.y;
         unsigned bg = i == data_choice_row ? C_WHITE : C_DARK;
@@ -5274,6 +5295,12 @@ static void draw_data_choice(void) {
         vita2d_draw_rectangle(bx, by, hit.w, hit.h, bg);
         frame_rect(bx, by, hit.w, hit.h, 4, C_WHITE);
         title_draw(labels[i], bx + (286 - title_width(labels[i], 2)) / 2, by + 27, 2, fg);
+    }
+    if(closed_beta){
+        body_draw(lang==LANG_PT?"Dados: 558 MB; 1,42 GB extraidos.":"Data: 558 MB; 1.42 GB extracted.",x+34,y+218,C_MUTED);
+        body_draw(lang==LANG_PT?"A Store reaproveita os dados instalados.":"The Store reuses installed game data.",x+34,y+244,C_SOFT);
+        body_draw(lang==LANG_PT?"X confirma   O cancela":"X confirms   O cancels",x+34,y+270,C_SOFT);
+        return;
     }
     body_draw(lang == LANG_PT ? "Atualizou? Reinicie o Vita antes da LiveArea." :
                                 "Updated? Restart before using LiveArea.",x+34,y+218,C_MUTED);

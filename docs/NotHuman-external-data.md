@@ -1,6 +1,6 @@
 # No, I'm not a Human: closed beta installation
 
-Wolff's Store 1.3.30 installs this project's split package. The public website
+Wolff's Store 1.3.31 installs this project's split package. The public website
 also offers VPK/data downloads for manual installation, with a closed beta
 notice before the data download. Playing requires a valid Key and Wi-Fi.
 Automatic installation in the Store continues to obtain both assets from the
@@ -69,3 +69,23 @@ VPK-only updates, failures, cancellation, free-space checks, revoked access,
 stale queued metadata and data-only installation. These tests do not use a
 real tester Key. A successful real authenticated installation on physical Vita
 still needs hardware validation.
+
+
+## Public download buttons in the Store (1.3.31)
+
+The website's **Download VPK / Download data** links are recognized as native
+Store actions for this project. They open the closed beta confirmation, then
+use the internal queue. Cancel and Circle never enqueue a download. Other
+external links still open the browser.
+
+The worker reads the current public package manifest from
+`https://downloads.wolffsroom.store/v1/download/nothuman/manifest.json` using
+verified HTTPS. It accepts exactly one VPK and one data ZIP, validates their
+origin, names, size and SHA-256, and uses the same coordinated data preparation
+and VPK installer as the authenticated beta path. Public file downloads do not
+require Store beta login. **Playing still requires a valid Key and Wi-Fi.**
+
+Publishing a compatible game update requires updating this public manifest
+alongside the exact public file routes. Preserve the unchanged data archive's
+SHA-256 so existing installations skip the large data download. No Store
+rebuild is required to learn a new package version from that manifest.

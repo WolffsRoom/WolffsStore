@@ -13,5 +13,10 @@ int main(void){
  strcpy(project.slug,"no-im-not-a-human");
  id=jobs_add_beta_mode(project.slug,0,1);assert(id>0&&!jobs[id-1].background&&jobs[id-1].kind==JK_BETA_FILE);
  strcpy(project.assets[0].type,"data");id=jobs_add_beta_mode(project.slug,0,1);assert(id>0&&!jobs[id-1].background);
+ allowed=0;
+ int public_id=jobs_add_nothuman_public(0);assert(public_id>0&&jobs[public_id-1].kind==JK_NH_PUBLIC&&!jobs[public_id-1].background);
+ assert(jobs_add_nothuman_public(0)==public_id);
+ int data_id=jobs_add_nothuman_public(1);assert(data_id>0&&data_id!=public_id&&jobs[data_id-1].kind==JK_NH_PUBLIC);
+ assert(jobs_add_nothuman_public(2)<0);
  puts("PASS real beta job creation: access gate, VPK-only background, pinned size/hash, cached/bundled/installed/default icons, active/restored dedup and preserved foreground mode");
 }

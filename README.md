@@ -227,3 +227,9 @@ Project artwork, game assets, trademarks, and screenshots belong to their respec
 that data and download only the new VPK. A valid Wolff's Store Key and Wi-Fi are
 required. Keep the Store open until installation finishes.
 [Installation and update details](docs/NotHuman-external-data.md).
+
+
+In **v1.3.31**, No, I'm not a Human's public VPK/data buttons also use the
+Store's internal download and install queue, with a closed beta confirmation.
+Files can be downloaded without beta login; playing still requires a valid
+Wolff's Store Key and Wi-Fi. Website downloads remain available.

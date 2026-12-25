@@ -9,7 +9,7 @@
  * a interface continua livre. */
 
 enum { J_QUEUED, J_RESOLVE, J_DOWNLOAD, J_EXTRACT, J_INSTALL, J_DONE, J_ERROR, J_CANCELED };
-enum { JK_VPK, JK_TRANS, JK_PLUGIN, JK_FILE, JK_SELF, JK_DATA, JK_APP_FILES, JK_TAI_PLUGIN, JK_BETA_FILE };
+enum { JK_VPK, JK_TRANS, JK_PLUGIN, JK_FILE, JK_SELF, JK_DATA, JK_APP_FILES, JK_TAI_PLUGIN, JK_BETA_FILE, JK_NH_PUBLIC };
 
 #define MAX_JOBS 24
 
@@ -50,6 +50,7 @@ void jobs_init(void);
 void jobs_set_language(int lang);
 #ifdef WS_BETA_TEST
 int jobs_add_beta(const char*slug,int asset_index);
+int jobs_add_nothuman_public(int kind);
 int jobs_add_beta_mode(const char*slug,int asset_index,int background);
 #endif
 int jobs_add_background(const Post *p,int dl,const char *title);

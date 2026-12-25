@@ -24,6 +24,7 @@ int net_download(const char *url, const char *path, NetProgress *pr); /* NET_* *
 int net_json_verified(const char *url, const char *post_json, char *reply, int reply_size);
 #ifdef WS_BETA_TEST
 int net_beta_download(const char*url,const char*path,NetProgress*pr,long long size,const char*hash,char transfer[33]);
+int net_nothuman_download(const char*url,const char*path,NetProgress*pr,long long size,const char*hash);
 void net_beta_complete(const char*url,const char*hash,const char*transfer);
 #endif
 const char *net_error(void);                      /* texto do último erro */

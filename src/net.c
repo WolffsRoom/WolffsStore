@@ -233,7 +233,8 @@ int net_json_verified(const char *url, const char *post_json, char *reply, int r
     PollCa trust={0};
     const char *ca_path="app0:data/certs/cacert.pem";
 #ifdef WS_BETA_TEST
-    if(!strncmp(url,"https://wolffs-store-beta.gabrielfwchaves.workers.dev/",sizeof("https://wolffs-store-beta.gabrielfwchaves.workers.dev/")-1))
+    if(!strncmp(url,"https://wolffs-store-beta.gabrielfwchaves.workers.dev/",sizeof("https://wolffs-store-beta.gabrielfwchaves.workers.dev/")-1)||
+       !strncmp(url,"https://downloads.wolffsroom.store/",sizeof("https://downloads.wolffsroom.store/")-1))
         ca_path="app0:data/certs/r2-ca.pem";
 #endif
     if(!poll_ca_read(&trust,ca_path)) {free(m.buf);curl_easy_cleanup(c);return -1;}
@@ -498,6 +499,11 @@ static int private_download(const char *url,const char *path,NetProgress *pr) {
     return authorized_download(url,path,pr,h,R2_SIZE,"34c9aba3ee2bdb42580a659cdaa53c07d3dc08381e3d7787497203f6cab820ff");
 }
 #ifdef WS_BETA_TEST
+int net_nothuman_download(const char*url,const char*path,NetProgress*pr,long long size,const char*hash){
+ static const char prefix[]="https://downloads.wolffsroom.store/v1/download/nothuman/";
+ if(!url||strncmp(url,prefix,sizeof(prefix)-1)||strchr(url,'?')||strchr(url,'#')||strstr(url,"..")||size<=0||size>17179869184LL||!hash||strlen(hash)!=64||strspn(hash,"0123456789abcdef")!=64)return NET_ERR;
+ return authorized_download(url,path,pr,NULL,size,hash);
+}
 int net_beta_download(const char*url,const char*path,NetProgress*pr,long long size,const char*hash,char transfer[33]){
     transfer[0]=0;
     static const char prefix[]=BETA_API "/v1/download/";
