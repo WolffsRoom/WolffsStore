@@ -46,7 +46,7 @@ static void open_beta_key(void);
 #include "re4_texture_signature.h"
 
 #ifndef WS_VERSION
-#define WS_VERSION "1.3.32"
+#define WS_VERSION "1.3.33"
 #endif
 
 /* ================================================================ textos */
@@ -2134,6 +2134,11 @@ static const char *job_state_text(const Job *j) {
 
 /* Use the queued job snapshot, not the mutable catalog: textures also use JK_DATA. */
 static const char *job_file_label(const Job *j) {
+    if((j->kind==JK_NH_PUBLIC||j->kind==JK_BETA_FILE)&&!strcmp(j->slug,"no-im-not-a-human")){
+        const char *ext=strrchr(j->file,'.');
+        if(ext&&!strcasecmp(ext,".vpk"))return lang==LANG_PT?"Arquivo: VPK":"File: VPK";
+        if(ext&&!strcasecmp(ext,".zip"))return lang==LANG_PT?"Arquivo: Dados":"File: Data";
+    }
     if (j->kind == JK_VPK || j->kind == JK_SELF)
         return lang == LANG_PT ? "Arquivo: VPK" : "File: VPK";
     if(!strcmp(j->slug,"resident-evil-4-livearea-manual")&&!strcmp(j->file,"re4gc-r2-test.zip"))return lang==LANG_PT?"Arquivo: Dados":"File: Data";

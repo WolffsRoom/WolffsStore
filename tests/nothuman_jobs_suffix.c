@@ -4,7 +4,7 @@ static Job job(int data){
  snprintf(j.url,sizeof(j.url),BETA_API "/v1/download/%s/%s",j.slug,a->id);
  strcpy(j.background_sha256,a->sha256);j.size_hint=a->size;return j;
 }
-static void reset(void){last_transfer_kind=-1;standalone_vpk=public_transfers=private_transfers=beta_lookups=manifest_fail=0;downloads_data=downloads_vpk=installs=extracts=records=0;fail_download=fail_extract=fail_media=cancel_download=fail_record=0;access_ok=1;space=4000000000LL;unpacked=1423000000LL;}
+static void reset(void){download_dir_exists=0;last_transfer_kind=-1;standalone_vpk=public_transfers=private_transfers=beta_lookups=manifest_fail=0;downloads_data=downloads_vpk=installs=extracts=records=0;fail_download=fail_extract=fail_media=cancel_download=fail_record=0;access_ok=1;space=4000000000LL;unpacked=1423000000LL;}
 int main(void){
  strcpy(project.slug,"no-im-not-a-human");strcpy(project.version,"0.20-external-data");project.count=2;
  strcpy(project.assets[0].id,"vpk");strcpy(project.assets[0].type,"vpk");strcpy(project.assets[0].name,"small.vpk");memset(project.assets[0].sha256,'a',64);project.assets[0].size=35062110;

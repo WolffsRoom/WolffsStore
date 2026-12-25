@@ -12,19 +12,19 @@
 static BetaProject project;
 static int access_ok=1,ready,downloads_data,downloads_vpk,installs,extracts,records,fail_download,fail_extract,fail_media,cancel_download,fail_record;
 static long long space=4000000000LL,unpacked=1423000000LL;
-static int public_transfers,private_transfers,beta_lookups,manifest_fail,standalone_vpk,last_transfer_kind;
+static int public_transfers,private_transfers,beta_lookups,manifest_fail,standalone_vpk,last_transfer_kind,download_dir_exists;
 static void set_state(Job*j,int s){j->state=s;}
 static void fail(Job*j,const char*s){j->state=j->pr.cancel?J_CANCELED:J_ERROR;snprintf(j->msg,sizeof(j->msg),"%s",s);}
 static int check_space(Job*j,double factor){(void)j;(void)factor;return 1;}
 int beta_project(const char*s,BetaProject*p){beta_lookups++;if(!access_ok||strcmp(s,project.slug))return 0;*p=project;return 1;}
 int nh_public_project(BetaProject*p,char urls[2][512]){if(manifest_fail)return -1;*p=project;strcpy(urls[0],"https://downloads.wolffsroom.store/v1/download/nothuman/0.20-bootfix1/NoNotHuman-Vita-v0.20-ExternalData.vpk");strcpy(urls[1],"https://downloads.wolffsroom.store/v1/download/nothuman/0.20/NotHuman_Data.zip");return 0;}
 int net_nothuman_download(const char*u,const char*p,NetProgress*pr,long long size,const char*h){
- (void)p;assert(strstr(u,"https://downloads.wolffsroom.store/")&&size>0&&strlen(h)==64);public_transfers++;
+ if(!download_dir_exists)return NET_DISK;(void)p;assert(strstr(u,"https://downloads.wolffsroom.store/")&&size>0&&strlen(h)==64);public_transfers++;
  if(strstr(u,"NotHuman_Data.zip")){downloads_data++;last_transfer_kind=1;assert(size==project.assets[1].size&&!strcmp(h,project.assets[1].sha256));}else{downloads_vpk++;last_transfer_kind=0;assert(size==project.assets[0].size&&!strcmp(h,project.assets[0].sha256));}
  if(cancel_download){pr->cancel=1;return NET_CANCELED;}return fail_download?NET_ERR:NET_OK;
 }
 int fs_exists(const char*p){(void)p;return 0;}
-void fs_mkdir_p(const char*p){(void)p;}
+void fs_mkdir_p(const char*p){if(!strcmp(p,WS_DL))download_dir_exists=1;}
 void fs_rm_rf(const char*p){assert(!strcmp(p,WS_DL "/nothuman-stage"));}
 long long fs_free_space(const char*p){assert(!strcmp(p,"ux0:"));return space;}
 int sceIoRemove(const char*p){(void)p;return 0;}

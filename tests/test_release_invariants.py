@@ -47,7 +47,7 @@ class ReleaseInvariants(unittest.TestCase):
         self.assertIn('set(WS_UPDATER_TITLEID "WFFS00043")', self.cmake)
         self.assertIn('set(WS_FILE_VERSION "1.2.0")', self.cmake)
         self.assertIn('set(WS_SFO_VERSION "01.20")', self.cmake)
-        self.assertIn('#define WS_VERSION "1.3.32"', self.main)
+        self.assertIn('#define WS_VERSION "1.3.33"', self.main)
         self.assertIn('#define MAIN_TITLE "WFFS00042"', self.updater)
         self.assertNotIn('set(WS_TITLEID "WOLF00001")',self.cmake)
         self.assertNotIn('#define MAIN_TITLE "WOLF00001"',self.updater)

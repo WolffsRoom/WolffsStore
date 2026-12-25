@@ -483,6 +483,9 @@ static int private_asset(Job*j,const BetaAsset*a,const char*path,const char*publ
  char url[512],transfer[33]={0};
  snprintf(url,sizeof(url),BETA_API "/v1/download/%s/%s",j->slug,a->id);
  snprintf(j->name,sizeof(j->name),"NotHuman: %s",!strcmp(a->type,"vpk")?"VPK":"Game data");
+ snprintf(j->file,sizeof(j->file),"%s",a->name);
+ if(public_url)snprintf(j->url,sizeof(j->url),"%s",public_url);
+ fs_mkdir_p(WS_DL); /* VPK-only requests do not pass through data preparation. */
  set_state(j,J_DOWNLOAD);j->pr.done=0;j->pr.total=a->size;j->pr.speed=0;
  int r=public_url?net_nothuman_download(public_url,path,&j->pr,a->size,a->sha256):net_beta_download(url,path,&j->pr,a->size,a->sha256,transfer);
  if(r!=NET_OK||j->pr.cancel){sceIoRemove(path);fail(j,j->pr.cancel?"Canceled":net_error());return -1;}

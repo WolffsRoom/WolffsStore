@@ -419,6 +419,7 @@ static int r2_verify(const char *path,NetProgress *pr,const char *expected) {
 static int authorized_download(const char *url,const char *path,NetProgress *pr,
                                struct curl_slist *h,long long expected_size,const char*expected_hash) {
     int result=NET_ERR;
+    err[0]=0;
     char etag[160]="";
     PollCa trust={0};
     if(!r2_ca_read(&trust)) goto done;
@@ -449,7 +450,7 @@ static int authorized_download(const char *url,const char *path,NetProgress *pr,
         Dl d; memset(&d,0,sizeof(d)); d.offset=offset; d.pr=pr; d.buf=malloc(WBUF);
         if(!d.buf) break;
         d.fd=sceIoOpen(path,SCE_O_WRONLY|SCE_O_CREAT|(offset?SCE_O_APPEND:SCE_O_TRUNC),0777);
-        if(d.fd<0) {free(d.buf); result=NET_DISK; break;}
+        if(d.fd<0) {snprintf(err,sizeof(err),"Cannot create download file (0x%08x): %s",(unsigned)d.fd,path);free(d.buf); result=NET_DISK; break;}
         d.t0=d.t_last=now_s();
         if(pr) {pr->done=offset; pr->total=expected_size; pr->speed=0;}
         CURL *c=curl_easy_init();
@@ -485,6 +486,10 @@ static int authorized_download(const char *url,const char *path,NetProgress *pr,
 done:
     free(trust.data);
     curl_slist_free_all(h);
+    if(result!=NET_OK&&!err[0]){
+        if(result==NET_DISK)snprintf(err,sizeof(err),"Could not write the download. Check free space and storage access.");
+        else snprintf(err,sizeof(err),"Download failed (code %d).",result);
+    }
     if(result!=NET_OK) sceIoRemove(path);
     return result;
 }

@@ -104,3 +104,14 @@ rebuild is required to learn a new package version from that manifest.
 The confirmation identifies the selected action and its download size. The
 queue names each active file as VPK or Game data. Existing manually copied data
 can be reused by choosing VPK only, without forcing a Store data installation.
+
+
+## VPK directory and display correction (1.3.33)
+
+The transfer helper creates `WS_DL` for every selected file, including VPK-only
+requests. That path cannot depend on data preparation: the Store cleans the
+legacy temporary directory at startup. Public NotHuman jobs are classified by
+their queued/active filename as VPK or Data even before installation completes
+or if a transfer fails. Their actual file name and URL are recorded in the job.
+The current file name is `NoNotHuman-Vita-Beta.vpk`, with version `0.20` kept in
+metadata. The data archive and game executable bytes are unchanged.

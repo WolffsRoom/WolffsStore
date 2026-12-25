@@ -15,6 +15,7 @@ def main():
             path.write_text(json.dumps(value));p=subprocess.run([binary,str(path)],capture_output=True,text=True)
             assert (p.returncode==0)==valid,p.stdout+p.stderr;checks+=1
         parse(fixture,True)
+        clean=copy.deepcopy(fixture);clean['version']='0.20';clean['downloads'][0]['name']='NoNotHuman-Vita-Beta.vpk';clean['downloads'][0]['url']=prefix+'0.20/NoNotHuman-Vita-Beta.vpk';parse(clean,True)
         flipped=copy.deepcopy(fixture);flipped['downloads'].reverse();parse(flipped,True)
         for field,value in [('schema',2),('slug','other-game'),('version',''),('version','too long version with spaces')]:
             bad=copy.deepcopy(fixture);bad[field]=value;parse(bad,False)
