@@ -47,7 +47,7 @@ class ReleaseInvariants(unittest.TestCase):
         self.assertIn('set(WS_UPDATER_TITLEID "WFFS00043")', self.cmake)
         self.assertIn('set(WS_FILE_VERSION "1.2.0")', self.cmake)
         self.assertIn('set(WS_SFO_VERSION "01.20")', self.cmake)
-        self.assertIn('#define WS_VERSION "1.3.33"', self.main)
+        self.assertIn('#define WS_VERSION "1.3.34"', self.main)
         self.assertIn('#define MAIN_TITLE "WFFS00042"', self.updater)
         self.assertNotIn('set(WS_TITLEID "WOLF00001")',self.cmake)
         self.assertNotIn('#define MAIN_TITLE "WOLF00001"',self.updater)
@@ -392,7 +392,7 @@ class ReleaseInvariants(unittest.TestCase):
         self.assertIn("/* Low-memory fallback:",aud)
         self.assertLess(aud.index("ost_preload_pcm();"),aud.index('sceKernelCreateThread("ws_audio"'))
 
-    def test_catalog_sync_gates_initial_question_even_when_cached(self):
+    def test_catalog_sync_preserves_intro_with_bounded_local_catalog_wait(self):
         entry=self.main[self.main.index("int main(void) {"):]
         self.assertIn("first_sync = 1;",entry)
         self.assertNotIn("first_sync = cached <= 0",entry)
@@ -400,6 +400,8 @@ class ReleaseInvariants(unittest.TestCase):
         self.assertNotIn("if (!first_sync) title_cues();",entry)
         tick=self.main[self.main.index("static void tick_store("):
                        self.main.index("/* ================================================================ main */")]
+        self.assertIn("first_sync && st == SYNC_RUNNING && g_nposts > 0", tick)
+        self.assertIn("STARTUP_FINISH + STARTUP_NOTICE_MIN", tick)
         ready=tick.index("if (first_sync && st == SYNC_READY")
         post=tick[ready:tick.index("if (first_sync && (st == SYNC_OFFLINE || st == SYNC_FAIL)",ready)]
         self.assertLess(post.index("apply_sync();"),post.index("first_sync = 0;"))

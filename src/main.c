@@ -43,10 +43,11 @@ static void open_beta_key(void);
 #endif
 #include "vpk_version.h"
 #include "sync.h"
+#include <webp/decode.h>
 #include "re4_texture_signature.h"
 
 #ifndef WS_VERSION
-#define WS_VERSION "1.3.33"
+#define WS_VERSION "1.3.34"
 #endif
 
 /* ================================================================ textos */
@@ -260,6 +261,7 @@ static vita2d_texture *mos_tex[8];
 static const int MOS_W[8] = {12, 20, 32, 48, 72, 112, 176, 288};
 static vita2d_texture *shot_tex[16];
 static int shot_count = 0, viewer = -1;
+static unsigned char cover_loaded[MAX_POSTS], icon_loaded[MAX_POSTS], shot_loaded[16];
 
 /* Linha do tempo da intro, em segundos depois do toque/START */
 #define T_TV    .30   /* TV liga com a capa do projeto atual, grande no centro */
@@ -284,6 +286,7 @@ enum { A_NONE, A_POST, A_PEEK, A_ALL, A_HOME, A_BACK, A_URL, A_SHOT, A_TOP, A_ST
 
 typedef struct {
     int type, item, scale, bold;
+    int image_kind, image_index; /* 1 cover, 2 screenshot, 3 download icon */
     float x, y, w, h;
     unsigned c, cf;        /* cor normal / com foco */
     unsigned shadow;       /* sombra do título (0 = nenhuma) */
@@ -760,9 +763,9 @@ static void card(int pi, float x, float y, float h, double pop) {
     if (it >= 0) items[it].pop = pop;
     int first = nops;
     rect(x, y, CARD_W, h, C_PANEL);
-    if (cover_tex[pi]) {
+    if (g_posts[pi].cover) {
         Op *o = op(OP_TEX, x + 4, y + 4, COVER_W, COVER_H);
-        o->tex = cover_tex[pi];
+        o->image_kind = 1; o->image_index = pi;
         o->c = o->cf = C_WHITE;
     } else {
         rect(x + 4, y + 4, COVER_W, COVER_H, RGBA8(0x16, 0x16, 0x16, 0xFF));
@@ -1371,19 +1374,37 @@ static void section_title(const char *s, float x, float *y, float w) {
     *y += 4 + 12;
 }
 
-/* Imagem de um post: primeiro o cache do store.json (PNG/JPG baixado), senão a .wrt do VPK. */
+static vita2d_texture *load_cached_image(const char *path, int pixel) {
+    size_t n = strlen(path);
+    vita2d_texture *t = NULL;
+    if (n > 5 && !strcasecmp(path + n - 5, ".webp")) {
+        int size = 0, w = 0, h = 0;
+        unsigned char *data = (unsigned char *)fs_read(path, &size);
+        if (data && size > 0 && WebPGetInfo(data, size, &w, &h) &&
+            w > 0 && h > 0 && w <= 2048 && h <= 2048) {
+            unsigned char *rgba = WebPDecodeRGBA(data, size, &w, &h);
+            if (rgba) { t = tex_from_rgba(rgba, w, h, pixel); WebPFree(rgba); }
+        }
+        free(data);
+    } else if (n > 4 && !strcasecmp(path + n - 4, ".png")) {
+        t = vita2d_load_PNG_file(path);
+    } else {
+        t = vita2d_load_JPEG_file(path);
+    }
+    if (t) vita2d_texture_set_filters(t,
+        pixel ? SCE_GXM_TEXTURE_FILTER_POINT : SCE_GXM_TEXTURE_FILTER_LINEAR,
+        pixel ? SCE_GXM_TEXTURE_FILTER_POINT : SCE_GXM_TEXTURE_FILTER_LINEAR);
+    return t;
+}
+
+/* Cached artwork first, then the bundled .wrt; never wait for the network. */
 static vita2d_texture *load_image(const char *rel, const char *slug, const char *wrt, int pixel) {
     vita2d_texture *t = NULL;
     if (rel && rel[0]) {
         char path[256];
         store_cache_path(rel, path, sizeof(path));
         if (fs_exists(path)) {
-            size_t n = strlen(path);
-            t = (n > 4 && !strcasecmp(path + n - 4, ".png")) ? vita2d_load_PNG_file(path) : vita2d_load_JPEG_file(path);
-            if (t) {
-                if (pixel) vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_POINT, SCE_GXM_TEXTURE_FILTER_POINT);
-                else vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
-            }
+            t = load_cached_image(path, pixel);
         }
     }
     if (!t) {
@@ -1406,13 +1427,9 @@ static void free_shots(void) {
 
 static void load_shots(int pi) {
     free_shots();
-    Post *p = &g_posts[pi];
-    for (int i = 0; i < p->shots && i < 16; i++) {
-        char wrt[32];
-        snprintf(wrt, sizeof(wrt), "shot%d.wrt", i);
-        shot_tex[i] = load_image(p->shot_url[i], p->slug, wrt, p->pixel);
-        if (shot_tex[i]) shot_count = i + 1;
-    }
+    shot_count = g_posts[pi].shots < 16 ? g_posts[pi].shots : 16;
+    if (shot_count < 0) shot_count = 0;
+    memset(shot_loaded, 0, sizeof(shot_loaded));
 }
 
 static int post_date_display(const char *iso, char *out, size_t len) {
@@ -1505,11 +1522,11 @@ static void build_news(int pi) {
             y += para(block->text, 112, y, 744, C_TEXT, 0, 16, 0) + 10;
         } else y += para(block->text, 90, y, 780, C_TEXT, 0, 20, 0) + 10;
     }
-    if (cover_tex[pi]) {
+    if (g_posts[pi].cover) {
         float h = 780 * 9 / 16.f;
         rect(90, y, 780, h, C_DARK);
         Op *pic = op(OP_TEX, 94, y + 4, 772, h - 8);
-        pic->tex = cover_tex[pi];
+        pic->image_kind = 1; pic->image_index = pi;
         frame(90, y, 780, h, C_BORDER, C_WHITE, -1);
         y += h + 24;
     }
@@ -1521,7 +1538,7 @@ static void build_news(int pi) {
             int it=item(x,py,sw,sh,A_SHOT,j,NULL);
             rect(x,py,sw,sh,C_DARK);
             Op *pic=op(OP_TEX,x+4,py+4,sw-8,sh-8);
-            pic->tex=shot_tex[j];
+            pic->image_kind = 2; pic->image_index = j;
             frame(x,py,sw,sh,C_BORDER,C_WHITE,it);
         }
         y += ((shot_count+1)/2) * (sh+18) + 4;
@@ -1532,9 +1549,9 @@ static void build_news(int pi) {
             ? item(90,y,780,250,A_VIDEO,pi,NULL)
             : item(90,y,780,250,A_URL,0,p->video);
         rect(90,y,780,250,C_DARK);
-        if (cover_tex[pi]) {
+        if (g_posts[pi].cover) {
             Op *o=op(OP_TEX,94,y+4,772,242);
-            o->tex=cover_tex[pi];
+            o->image_kind = 1; o->image_index = pi;
         }
         frame(90,y,780,250,C_BORDER,C_WHITE,it);
         op(OP_PLAY,448,y+83,64,64);
@@ -1578,14 +1595,14 @@ static void build_poll(int pi) {
     if (!answered_before_layout || ended)
         y+=para(time_label,24,y,912,C_MUTED,1,2,0)+16;
     /* The poll's own cover appears centered before its voting options. */
-    if (cover_tex[pi]) {
+    if (g_posts[pi].cover) {
         y += 18;
         /* Same pixel-card treatment as Home: offset square shadow, a 4px
          * black mat and stepped white border corners (no smooth rounding). */
         rect(184,y+8,608,346,C_SH1);
         rect(176,y,608,346,C_DARK);
         Op *cover = op(OP_TEX,184,y+8,592,330);
-        cover->tex = cover_tex[pi];
+        cover->image_kind = 1; cover->image_index = pi;
         frame(176,y,608,346,C_WHITE,C_WHITE,-1);
         frame(180,y+4,600,338,C_BORDER,C_WHITE,-1);
         /* Four 8-bit cut-corner accents give the frame its low-pixel shape. */
@@ -1767,11 +1784,11 @@ static void build_post(int pi) {
     /* coluna principal */
     int first_left = nops;
     float lx = 24, lw = 560, ly = y;
-    if (cover_tex[pi]) {
+    if (g_posts[pi].cover) {
         float ch = (lw - 8) * 9 / 16;
         rect(lx, ly, lw, ch + 8, C_WHITE);
         Op *o = op(OP_TEX, lx + 4, ly + 4, lw - 8, ch);
-        o->tex = cover_tex[pi];
+        o->image_kind = 1; o->image_index = pi;
         halo(lx, ly, lw, ch + 8, 0, .75f, .75f, -1);
         ly += ch + 8 + 28;
     }
@@ -1797,7 +1814,7 @@ static void build_post(int pi) {
             int it = item(x, yy, sw, sh, A_SHOT, i, NULL);
             rect(x, yy, sw, sh, RGBA8(0, 0, 0, 0xFF));
             Op *o = op(OP_TEX, x + 4, yy + 4, sw - 8, sh - 8);
-            o->tex = shot_tex[i];
+            o->image_kind = 2; o->image_index = i;
             frame(x, yy, sw, sh, C_BORDER, C_WHITE, it);
             halo(x, yy, sw, sh, 0, 0, 1, it);
         }
@@ -1809,9 +1826,9 @@ static void build_post(int pi) {
         float vh = (lw - 8) * 9 / 16 + 8;
         int it = p->video_file ? item(lx, ly, lw, vh, A_VIDEO, pi, NULL) : item(lx, ly, lw, vh, A_URL, 0, p->video);
         rect(lx, ly, lw, vh, RGBA8(0, 0, 0, 0xFF));
-        if (cover_tex[pi]) {
+        if (g_posts[pi].cover) {
             Op *o = op(OP_TEX, lx + 4, ly + 4, lw - 8, vh - 8);
-            o->tex = cover_tex[pi];
+            o->image_kind = 1; o->image_index = pi;
             o->c = o->cf = RGBA8(0xFF, 0xFF, 0xFF, 0x73); /* opacity .45 */
         }
         frame(lx, ly, lw, vh, C_WHITE, C_WHITE, it);
@@ -2197,7 +2214,7 @@ static void build_dls(void) {
         const char*name=pi>=0&&g_posts[pi].t[lang].title&&g_posts[pi].t[lang].title[0]?g_posts[pi].t[lang].title:j->name;
         if(!strcmp(j->slug,"resident-evil-4-livearea-manual"))name="Resident Evil 4 - DE";
         snprintf(t, sizeof(t), "%s%s%s", name, j->version[0]&&strcmp(j->version,"R2 Beta") ? " v" : "", strcmp(j->version,"R2 Beta")?j->version:"");
-        vita2d_texture*icon=pi>=0?download_icon_tex[pi]:NULL;
+        int icon = pi >= 0;
         float tx=icon?142:48,tw=icon?548:642;
         char *lines[2];
         static char buf[256];
@@ -2207,7 +2224,7 @@ static void build_dls(void) {
         int first = nops;
         rect(24, y, 912, rh, C_PANEL);
         frame(24, y, 912, rh, C_BORDER, C_BORDER, -1);
-        if(icon){Op*im=op(OP_TEX,48,y+20,78,78);im->tex=icon;im->c=C_WHITE;}
+        if(icon){Op*im=op(OP_TEX,48,y+20,78,78);im->image_kind=3;im->image_index=pi;im->c=C_WHITE;}
         for (int k = 0; k < nl; k++) title(keep(lines[k]), tx, y + 18 + k * 24, 2, C_WHITE, 0);
         char label[96];
         const char *level = job_texture_level(j);
@@ -2250,8 +2267,8 @@ static void build_dls(void) {
         frame(24, y, 912, rh, C_BORDER, C_BORDER, -1);
         char *lines[2];
         static char buf2[256];
-        vita2d_texture*icon=download_icon_tex[pi];float tx=icon?130:48;
-        if(icon){Op*im=op(OP_TEX,48,y+16,64,64);im->tex=icon;im->c=C_WHITE;}
+        int icon=1;float tx=130;
+        if(icon){Op*im=op(OP_TEX,48,y+16,64,64);im->image_kind=3;im->image_index=pi;im->c=C_WHITE;}
         const char *display_name = g_posts[pi].t[lang].title;
         if (!display_name || !display_name[0])
             display_name = e->name[0] ? e->name : d->name;
@@ -2363,6 +2380,14 @@ static void rebuild(void) {
 }
 
 /* ================================================================ desenho */
+
+static void draw_image_placeholder(float x, float y, float w, float h, float alpha) {
+    vita2d_draw_rectangle(x, y, w, h, col_alpha(C_PANEL, alpha));
+    unsigned shade = col_alpha(C_BORDER, alpha * (.22f + .08f * sinf((float)now_s * 3.f)));
+    float bar = fmaxf(4.f, fminf(12.f, h / 12.f));
+    vita2d_draw_rectangle(x + w * .12f, y + h * .40f, w * .62f, bar, shade);
+    vita2d_draw_rectangle(x + w * .12f, y + h * .40f + bar * 2, w * .42f, bar, shade);
+}
 
 /* wr-pop: translateY(16px) e opacidade 0 -> normal em .32s, 4 passos */
 static int pop_state(double pop, float *dy, float *alpha) {
@@ -2631,6 +2656,7 @@ static void draw_stage(const Op *o, float oy) {
     float x = o->x, y = o->y - oy, w = o->w, h = o->h;
     vita2d_texture *cov = cover_tex[feat];
     if (!started) return;
+    if (!cov) { draw_image_placeholder(x, y, w, h, 1); return; }
     /* duas linhas do tempo: a intro completa e a volta para o início (mais curta, sem deslizar) */
     double t = now_s - intro_t0, t_tv = T_TV, tv_step = .075, t_mos = T_MOS, mos_step = .13, t_halo = T_HALO, halo_d = .48;
     int mos_first = 0, intro = t < T_DONE, done;
@@ -2841,7 +2867,7 @@ static void draw_deck_card(const Op *o, float x, float y, float alpha, int f) {
         tex_draw(cover_tex[o->scale], x + 4, y + 4, w - 8, ch,
                  col_alpha(C_WHITE, a));
     } else {
-        vita2d_draw_rectangle(x + 4, y + 4, w - 8, ch, col_alpha(C_DARK, a));
+        draw_image_placeholder(x + 4, y + 4, w - 8, ch, a);
     }
     vita2d_draw_rectangle(x + 4, y + 4 + ch, w - 8, 4,
                            col_alpha(C_BTNBRD, a));
@@ -2909,7 +2935,15 @@ static void draw_page(void) {
             if (o->bold) body_draw_bold(o->s, x, y, c);
             else body_draw(o->s, x, y, c);
             break;
-        case OP_TEX: tex_draw(o->tex, x, y, o->w, o->h, c); break;
+        case OP_TEX: {
+            vita2d_texture *t = o->tex;
+            if (o->image_kind == 1) t = cover_tex[o->image_index];
+            else if (o->image_kind == 2) t = shot_tex[o->image_index];
+            else if (o->image_kind == 3) t = download_icon_tex[o->image_index];
+            if (t) tex_draw(t, x, y, o->w, o->h, c);
+            else if (o->image_kind) draw_image_placeholder(x, y, o->w, o->h, al);
+            break;
+        }
         case OP_HALO: {
             float a = f ? o->af : o->a;
             float d = 0;
@@ -3075,9 +3109,10 @@ static void draw_poll_vote_animation(void) {
 
 static void draw_viewer(void) {
     vita2d_draw_rectangle(0, 0, SCR_W, SCR_H, RGBA8(0, 0, 0, 0xF2));
-    if (viewer < 0 || viewer >= shot_count || !shot_tex[viewer]) return;
+    if (viewer < 0 || viewer >= shot_count) return;
     float w = 896, h = 504;
-    tex_draw(shot_tex[viewer], (SCR_W - w) / 2, 4, w, h, C_WHITE);
+    if (shot_tex[viewer]) tex_draw(shot_tex[viewer], (SCR_W - w) / 2, 4, w, h, C_WHITE);
+    else draw_image_placeholder((SCR_W - w) / 2, 4, w, h, 1);
     char n[32];
     snprintf(n, sizeof(n), "%d/%d", viewer + 1, shot_count);
     title_draw(n, SCR_W - 24 - title_width(n, 2), SCR_H - 28, 2, C_WHITE);
@@ -4713,6 +4748,8 @@ static void make_mosaic(void) {
 }
 
 static void free_covers(void) {
+    memset(cover_loaded, 0, sizeof(cover_loaded));
+    memset(icon_loaded, 0, sizeof(icon_loaded));
     for (int i = 0; i < MAX_POSTS; i++) {
         if(download_icon_tex[i]){vita2d_free_texture(download_icon_tex[i]);download_icon_tex[i]=NULL;}
         if (cover_tex[i]) {
@@ -4723,17 +4760,74 @@ static void free_covers(void) {
 }
 
 static void load_covers(void) {
-    for (int i = 0; i < g_nposts; i++) {
-        if (g_posts[i].cover) cover_tex[i] = load_image(g_posts[i].cover_url, g_posts[i].slug, "cover.wrt", g_posts[i].pixel);
-        if(g_posts[i].download_icon_url){
-            char path[256];store_cache_path(g_posts[i].download_icon_url,path,sizeof(path));
-            if(fs_exists(path))download_icon_tex[i]=vita2d_load_PNG_file(path);
+    if (feat >= 0 && feat < g_nposts && g_posts[feat].cover) {
+        cover_tex[feat] = load_image(g_posts[feat].cover_url, g_posts[feat].slug,
+                                     "cover.wrt", g_posts[feat].pixel);
+        char path[256];
+        const char *rel = g_posts[feat].cover_url;
+        if (rel && *rel) store_cache_path(rel, path, sizeof(path));
+        cover_loaded[feat] = rel && *rel && fs_exists(path) ? 2 : 1;
+    }
+}
+
+/* One decoder per tick; all network requests are nonblocking and deduplicated.
+ * Textures are only uploaded on the UI thread, outside a drawing pass. */
+static int prepare_image(int kind, int index, int *budget) {
+    int pi = kind == 2 ? view_post : index;
+    if (pi < 0 || pi >= g_nposts || (kind == 2 && (index < 0 || index >= shot_count))) return 0;
+    Post *p = &g_posts[pi];
+    const char *rel = kind == 1 ? p->cover_url : kind == 2 ? p->shot_url[index] : p->download_icon_url;
+    unsigned char *loaded = kind == 1 ? &cover_loaded[pi] : kind == 2 ? &shot_loaded[index] : &icon_loaded[pi];
+    vita2d_texture **target = kind == 1 ? &cover_tex[pi] : kind == 2 ? &shot_tex[index] : &download_icon_tex[pi];
+    if (*loaded == 2) return 0;
+    sync_request_image(rel);
+    char path[256];
+    if (rel && *rel) store_cache_path(rel, path, sizeof(path));
+    int cached = rel && *rel && fs_exists(path);
+    if ((!cached && *loaded) || *budget <= 0) return 0;
+    --*budget;
+    vita2d_texture *next = NULL;
+    if (kind == 3) {
+        if (cached) next = load_cached_image(path, 0);
+        if (!next) {
+            snprintf(path, sizeof(path), "app0:data/download-icons/%s.png", p->slug);
+            if (fs_exists(path)) next = vita2d_load_PNG_file(path);
         }
-        if(!download_icon_tex[i]){
-            char path[160];snprintf(path,sizeof(path),"app0:data/download-icons/%s.png",g_posts[i].slug);
-            if(fs_exists(path))download_icon_tex[i]=vita2d_load_PNG_file(path);
+    } else {
+        char wrt[32];
+        if (kind == 2) snprintf(wrt, sizeof(wrt), "shot%d.wrt", index);
+        else snprintf(wrt, sizeof(wrt), "cover.wrt");
+        next = load_image(rel, p->slug, wrt, p->pixel);
+    }
+    *loaded = cached || !rel || !*rel ? 2 : 1;
+    if (next) {
+        vita2d_wait_rendering_done();
+        if (*target) vita2d_free_texture(*target);
+        *target = next;
+        return kind == 1 && pi == feat;
+    }
+    return 0;
+}
+
+static void prepare_visible_images(void) {
+    static double next_tick;
+    if (now_s < next_tick) return;
+    next_tick = now_s + .10;
+    int budget = 1, mosaic = 0;
+    if (viewer >= 0) mosaic |= prepare_image(2, viewer, &budget);
+    if (first_sync || !started) {
+        if (feat >= 0 && feat < g_nposts) mosaic |= prepare_image(1, feat, &budget);
+    } else {
+        for (int i = 0; i < nops; ++i) {
+            Op *o = &ops[i];
+            float y = o->y - cam;
+            if (y > SCR_H + 64 || y + o->h < -64 || o->pop > now_s) continue;
+            if (o->image_kind) mosaic |= prepare_image(o->image_kind, o->image_index, &budget);
+            else if (o->type == OP_DECK_CARD) mosaic |= prepare_image(1, o->scale, &budget);
+            else if (o->type == OP_STAGE) mosaic |= prepare_image(1, feat, &budget);
         }
     }
+    if (mosaic) make_mosaic();
 }
 
 /* ================================================================ loja: sync, fila e auto-atualização */
@@ -4934,6 +5028,15 @@ static void tick_store(void) {
     }
     int intro_done = started && now_s - intro_t0 >= T_DONE;
     int st = sync_state();
+    if (first_sync && st == SYNC_RUNNING && g_nposts > 0 &&
+        now_s - first_sync_t0 >= STARTUP_FINISH + STARTUP_NOTICE_MIN) {
+        /* The cached/bundled catalog is usable even on a slow connection. */
+        first_sync = 0;
+        title_t0 = now_s;
+        title_cues();
+        ws_log("startup: local catalog available; sync continues in background");
+        return;
+    }
     if (first_sync && st == SYNC_READY && now_s - first_sync_t0 >= STARTUP_FINISH + STARTUP_NOTICE_MIN) {
         /* apply_sync() may synchronously decode many covers and rebuild
          * the featured mosaic. The 'now_s' value from the start of this
@@ -5399,8 +5502,7 @@ int main(void) {
     sceCommonDialogSetConfigParam(&cdc);
     /* catálogo: o último sincronizado (cartão) ou o que veio no VPK */
     int cached = store_load_cache(g_posts, MAX_POSTS, &app_rel);
-    /* Always refresh before the question/intro, even when cache exists.
-     * On network failure the existing cache or bundled catalog is retained. */
+    /* Refresh in background. A slow connection never blocks the local catalog. */
     first_sync = 1;
     if (cached > 0) g_nposts = cached;
     else catalog_load("app0:data/catalog.txt");
@@ -5438,6 +5540,7 @@ int main(void) {
     /* sobras de uma atualização do próprio app */
     fs_rm_rf(WS_PKG_SELF);
     fs_rm_rf(WS_PKG_UPD);
+    net_init(); /* Initialize once before any network worker can run. */
     jobs_init();
 #ifdef WS_BETA_TEST
     beta_init();
@@ -5753,6 +5856,7 @@ int main(void) {
         cam += (cam_target - cam) * .25f;
         if (fabsf(cam_target - cam) < .5f) cam = cam_target;
 
+        prepare_visible_images();
         vita2d_set_clear_color(started ? C_BG : RGBA8(0, 0, 0, 0xFF));
         vita2d_start_drawing();
         vita2d_clear_screen();

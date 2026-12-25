@@ -95,8 +95,8 @@ if(WS_MAIN_RELEASE)
   set(WS_TITLEID "WFFS00042")
   set(WS_UPDATER_TITLEID "WFFS00043")
   set(WS_DISPLAY_NAME "Wolff's Store")
-  set(WS_SFO_VERSION "01.63")
-  set(WS_FILE_VERSION "1.3.33")
+  set(WS_SFO_VERSION "01.64")
+  set(WS_FILE_VERSION "1.3.34")
   set(WS_VPK_NAME "WolffsStore.vpk")
   set(WS_ARTIFACTS_DIR "${CMAKE_SOURCE_DIR}/artifacts/current")
 endif()
@@ -131,6 +131,7 @@ add_executable(${PROJECT_NAME}
   src/gfx.c
   src/audio.c
   src/catalog.c
+  src/image_queue.c
   src/store.c
   src/sync.c
   src/jobs.c
@@ -183,6 +184,7 @@ target_link_libraries(${PROJECT_NAME}
   freetype
   png
   jpeg
+  webpdecoder
   curl
   zip
   archive

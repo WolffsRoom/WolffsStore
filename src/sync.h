@@ -4,17 +4,20 @@
 #include "catalog.h"
 
 #define STORE_BASE "https://wolffsroom.github.io/WolffsRoomSite/"
-#define STORE_JSON STORE_BASE "store-v115.json"
-#define STORE_CACHE_JSON WS_CACHE "/store-v115.json"
+#define STORE_JSON STORE_BASE "store-v134.json"
+#define STORE_LEGACY_JSON STORE_BASE "store-v115.json"
+#define STORE_CACHE_JSON WS_CACHE "/store-v134.json"
 #define RELEASE_API "https://api.github.com/repos/WolffsRoom/WolffsStore/releases/latest"
 #define RELEASE_ASSET "WolffsStore.vpk"
 
 enum { SYNC_IDLE, SYNC_RUNNING, SYNC_READY, SYNC_OFFLINE, SYNC_FAIL };
 
-/* Sincroniza em segundo plano: baixa o store.json e as imagens que faltam no cache. */
+/* Metadata only: missing artwork never blocks catalog availability. */
 void sync_start(void);
+/* Nonblocking, deduplicated request for visible artwork; cache persists. */
+void sync_request_image(const char *rel);
 int sync_state(void);
-/* progresso das imagens (0..1) enquanto roda */
+/* Metadata progress (0..1). */
 float sync_progress(void);
 /* Se terminou com dados novos, copia para dst (e app) e devolve o número de posts; senão -1. */
 int sync_take(Post *dst, int max, AppRelease *app);
