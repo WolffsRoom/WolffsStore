@@ -185,6 +185,13 @@ int store_parse(const char *text, Post *out, int max, AppRelease *app) {
         const JsonValue *caps = json_object_get(o, "capturas");
         for (int k = 0; k < json_array_count(caps) && p->shots < MAX_SHOTS; k++)
             p->shot_url[p->shots++] = dup_latin1(json_string(json_array_get(caps, k), ""));
+        const JsonValue *full = json_object_get(o, "capturas_hd");
+        for (int k = 0; k < p->shots && k < json_array_count(full); ++k) {
+            const char *url = json_string(json_array_get(full, k), "");
+            if (!strncmp(url,"store/",6) && strlen(url)<180 && !strstr(url,"..") &&
+                !strchr(url,':') && !strchr(url,'\\') && !strchr(url,'?') && !strchr(url,'#'))
+                p->shot_full_url[k] = dup_latin1(url);
+        }
         const JsonValue *dls = json_object_get(o, "downloads");
         for (int k = 0; k < json_array_count(dls) && p->ndls < MAX_DLS; k++) {
             const JsonValue *d = json_array_get(dls, k);

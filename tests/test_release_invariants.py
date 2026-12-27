@@ -47,7 +47,7 @@ class ReleaseInvariants(unittest.TestCase):
         self.assertIn('set(WS_UPDATER_TITLEID "WFFS00043")', self.cmake)
         self.assertIn('set(WS_FILE_VERSION "1.2.0")', self.cmake)
         self.assertIn('set(WS_SFO_VERSION "01.20")', self.cmake)
-        self.assertIn('#define WS_VERSION "1.3.34"', self.main)
+        self.assertIn('#define WS_VERSION "1.3.35"', self.main)
         self.assertIn('#define MAIN_TITLE "WFFS00042"', self.updater)
         self.assertNotIn('set(WS_TITLEID "WOLF00001")',self.cmake)
         self.assertNotIn('#define MAIN_TITLE "WOLF00001"',self.updater)
@@ -511,11 +511,10 @@ class ReleaseInvariants(unittest.TestCase):
         self.assertIn("int audio_ost_mode(void)",header)
         self.assertIn("void audio_ost_refresh_clock(void)",header)
 
-    def test_background_downloads_have_a_global_setting_and_re4_explanation(self):
+    def test_background_downloads_have_a_global_setting(self):
         self.assertIn("background_downloads", self.main)
         self.assertIn("background=%d", self.main)
         self.assertIn("Downloads em segundo plano", self.main)
-        self.assertIn("RE4 usa instalacao especial", self.main)
         self.assertIn("ws_bg_supported(d) && background_downloads", self.main)
 
     def test_data_download_uses_one_button_and_mode_picker(self):

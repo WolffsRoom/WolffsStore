@@ -47,7 +47,7 @@ static void open_beta_key(void);
 #include "re4_texture_signature.h"
 
 #ifndef WS_VERSION
-#define WS_VERSION "1.3.34"
+#define WS_VERSION "1.3.35"
 #endif
 
 /* ================================================================ textos */
@@ -260,6 +260,8 @@ static vita2d_texture *cover_tex[MAX_POSTS], *download_icon_tex[MAX_POSTS];
 static vita2d_texture *mos_tex[8];
 static const int MOS_W[8] = {12, 20, 32, 48, 72, 112, 176, 288};
 static vita2d_texture *shot_tex[16];
+static vita2d_texture *viewer_full_tex;
+static int viewer_full_index=-1, viewer_full_failed=-1;
 static int shot_count = 0, viewer = -1;
 static unsigned char cover_loaded[MAX_POSTS], icon_loaded[MAX_POSTS], shot_loaded[16];
 
@@ -1415,7 +1417,33 @@ static vita2d_texture *load_image(const char *rel, const char *slug, const char 
     return t;
 }
 
+static void free_viewer_image(void) {
+    if (viewer_full_tex) {
+        vita2d_wait_rendering_done();
+        vita2d_free_texture(viewer_full_tex); viewer_full_tex=NULL;
+    }
+    viewer_full_index=viewer_full_failed=-1;
+}
+static void select_shot(int index) {
+    free_viewer_image(); viewer=index;
+}
+static void update_viewer_image(void) {
+    if (viewer<0 || viewer>=shot_count || view_post<0 || view_post>=g_nposts ||
+        viewer_full_index==viewer || viewer_full_failed==viewer) return;
+    const Post *p=&g_posts[view_post]; const char *rel=p->shot_full_url[viewer];
+    if (!rel || !rel[0]) return;
+    char path[256]; store_cache_path(rel,path,sizeof(path));
+    if (!fs_exists(path)) {sync_request_image(rel);return;}
+    vita2d_texture *texture=load_image(rel,p->slug,"",p->pixel);
+    if (!texture) {viewer_full_failed=viewer;return;}
+    if (vita2d_texture_get_width(texture)>960 || vita2d_texture_get_height(texture)>544) {
+        vita2d_free_texture(texture); viewer_full_failed=viewer; return;
+    }
+    viewer_full_tex=texture; viewer_full_index=viewer;
+}
+
 static void free_shots(void) {
+    free_viewer_image();
     vita2d_wait_rendering_done();
     for (int i = 0; i < 16; i++)
         if (shot_tex[i]) {
@@ -1536,10 +1564,12 @@ static void build_news(int pi) {
             const float x=90 + (j % 2) * 398;
             const float py=y + (j/2) * (sh+18);
             int it=item(x,py,sw,sh,A_SHOT,j,NULL);
+            int first_shot_op=nops;
             rect(x,py,sw,sh,C_DARK);
             Op *pic=op(OP_TEX,x+4,py+4,sw-8,sh-8);
             pic->image_kind = 2; pic->image_index = j;
             frame(x,py,sw,sh,C_BORDER,C_WHITE,it);
+            for(int oi=first_shot_op;oi<nops;++oi)ops[oi].item=it;
         }
         y += ((shot_count+1)/2) * (sh+18) + 4;
     }
@@ -1812,11 +1842,13 @@ static void build_post(int pi) {
         for (int i = 0; i < shot_count; i++) {
             float x = lx + (i % 2) * (sw + 16), yy = ly + (i / 2) * (sh + 16);
             int it = item(x, yy, sw, sh, A_SHOT, i, NULL);
+            int first_shot_op=nops;
             rect(x, yy, sw, sh, RGBA8(0, 0, 0, 0xFF));
             Op *o = op(OP_TEX, x + 4, yy + 4, sw - 8, sh - 8);
             o->image_kind = 2; o->image_index = i;
             frame(x, yy, sw, sh, C_BORDER, C_WHITE, it);
             halo(x, yy, sw, sh, 0, 0, 1, it);
+            for(int oi=first_shot_op;oi<nops;++oi)ops[oi].item=it;
         }
         ly += ((shot_count + 1) / 2) * (sh + 16) - 16;
     }
@@ -1850,6 +1882,15 @@ static void build_post(int pi) {
         int bg = box_begin(rx, ry, rw);
         float yy = ry + in, iw = rw - 2 * in;
         yy += heading(TXT(S_DOWNLOADS), rx + in, yy, iw, 2, C_WHITE, 0, 0, 1, 24) + 16;
+        int special_re4=0;
+        for (int i=0;i<p->ndls;++i)
+            if (p->dls[i].type==DL_DATA && p->dls[i].re4_mode) {special_re4=1;break;}
+        if (background_downloads && special_re4) {
+            char note[128];
+            utf8_to_latin1(lang==LANG_PT ? "Dados e texturas do RE4 são instalados na loja." :
+                "RE4 data and textures are installed in the store.",note,sizeof(note));
+            yy+=para(note,rx+in,yy,iw,C_MUTED,0,3,0)+12;
+        }
         int plug = -1;
         for (int i = 0; i < p->ndls; i++) {
             Download *d = &p->dls[i];
@@ -1904,11 +1945,7 @@ static void build_post(int pi) {
             }
             if(ws_bg_supported(d) && background_downloads){
                 yy+=para(lang==LANG_PT?"Ao baixar, escolha Na Loja ou Segundo plano.":"When downloading, choose In Store or In background.",rx+in,yy,iw,C_MUTED,0,2,0)+8;
-            } else if (background_downloads && d->type == DL_DATA && d->re4_mode) {
-                yy += para(lang == LANG_PT ?
-                    "RE4 usa instalacao especial e continua no download atual; nao e enviado a LiveArea." :
-                    "RE4 uses a special installer and stays on the current download; it is not sent to LiveArea.",
-                    rx + in, yy, iw, C_MUTED, 0, 3, 0) + 8;
+
             }
             if (d->type == DL_VPK && d->needs_data) {
                 op(OP_WARN, rx + in, yy + 2, 20, 20);
@@ -3110,9 +3147,13 @@ static void draw_poll_vote_animation(void) {
 static void draw_viewer(void) {
     vita2d_draw_rectangle(0, 0, SCR_W, SCR_H, RGBA8(0, 0, 0, 0xF2));
     if (viewer < 0 || viewer >= shot_count) return;
-    float w = 896, h = 504;
-    if (shot_tex[viewer]) tex_draw(shot_tex[viewer], (SCR_W - w) / 2, 4, w, h, C_WHITE);
-    else draw_image_placeholder((SCR_W - w) / 2, 4, w, h, 1);
+    vita2d_texture *image=viewer_full_index==viewer && viewer_full_tex ? viewer_full_tex : shot_tex[viewer];
+    if (image) {
+        float iw=vita2d_texture_get_width(image), ih=vita2d_texture_get_height(image);
+        float scale=fminf(SCR_W/iw,(SCR_H-36.f)/ih);
+        float w=floorf(iw*scale), h=floorf(ih*scale);
+        tex_draw(image,floorf((SCR_W-w)/2),floorf((SCR_H-36-h)/2),w,h,C_WHITE);
+    } else draw_image_placeholder(32,4,896,504,1);
     char n[32];
     snprintf(n, sizeof(n), "%d/%d", viewer + 1, shot_count);
     title_draw(n, SCR_W - 24 - title_width(n, 2), SCR_H - 28, 2, C_WHITE);
@@ -4392,7 +4433,7 @@ static void activate(int it) {
         break;
     case A_SHOT:
         sfx("open");
-        viewer = x->arg;
+        select_shot(x->arg);
         break;
     case A_TOP:
         if (view != V_HOME) go(V_HOME, 0);
@@ -4404,7 +4445,7 @@ static void activate(int it) {
 
 static void back(void) {
     if (viewer >= 0) {
-        viewer = -1;
+        select_shot(-1);
         sfx("back");
         return;
     }
@@ -5445,13 +5486,13 @@ static void draw_update_notes(void) {
     /* Concise, user-visible update notes MUST change with every release. */
 #if WS_BACKGROUND_DATA
     static const char *pt[] = {
-        "Downloads beta em segundo plano corrigidos.",
-        "Nova música padrão e quatro faixas por horário.",
-        "Original mantida; cores da seção beta ajustadas."};
+        "Capturas em alta resolução ao abrir a imagem.",
+        "Ajustes visuais na rolagem e nas capturas.",
+        "RE4: aviso único, com acentuação corrigida."};
     static const char *en[] = {
-        "Beta background download queue fixed.",
-        "New default music and four daypart tracks.",
-        "Original kept; beta section colors updated."};
+        "High-resolution screenshots when opened.",
+        "Scrolling and screenshot rendering improvements.",
+        "RE4: one clear note, with corrected accents."};
 #else
     static const char *pt[] = {
         "RE4: MediaFire como servidor prioritario.",
@@ -5678,11 +5719,11 @@ int main(void) {
         } else if (viewer >= 0) {
             if (down & (SCE_CTRL_CIRCLE | SCE_CTRL_CROSS)) back();
             if (down & (SCE_CTRL_RTRIGGER | SCE_CTRL_RIGHT) && shot_count) {
-                viewer = (viewer + 1) % shot_count;
+                select_shot((viewer + 1) % shot_count);
                 sfx("tick");
             }
             if (down & (SCE_CTRL_LTRIGGER | SCE_CTRL_LEFT) && shot_count) {
-                viewer = (viewer + shot_count - 1) % shot_count;
+                select_shot((viewer + shot_count - 1) % shot_count);
                 sfx("tick");
             }
         } else {
@@ -5857,6 +5898,7 @@ int main(void) {
         if (fabsf(cam_target - cam) < .5f) cam = cam_target;
 
         prepare_visible_images();
+        update_viewer_image();
         vita2d_set_clear_color(started ? C_BG : RGBA8(0, 0, 0, 0xFF));
         vita2d_start_drawing();
         vita2d_clear_screen();

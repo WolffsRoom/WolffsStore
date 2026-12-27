@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 static vita2d_texture *t_title, *t_body, *t_paw, *t_halo24, *t_halo12, *t_dither[3];
 static unsigned char body_w[224];
@@ -48,9 +49,15 @@ vita2d_texture *tex_load(const char *path, int pixel) {
 }
 
 void tex_draw(vita2d_texture *t, float x, float y, float w, float h, unsigned tint) {
-    if (!t) return;
-    float tw = vita2d_texture_get_width(t), th = vita2d_texture_get_height(t);
-    vita2d_draw_texture_tint_part_scale(t, x, y, 0, 0, tw, th, w / tw, h / th, tint);
+    if (!t || !isfinite(x) || !isfinite(y) || !isfinite(w) || !isfinite(h) || w<=0 || h<=0) return;
+    float tw=vita2d_texture_get_width(t), th=vita2d_texture_get_height(t);
+    if (tw<=0 || th<=0) return;
+    /* Crop destination and UVs together before submitting an off-screen quad. */
+    float left=fmaxf(0,x), top=fmaxf(0,y);
+    float right=fminf(SCR_W,x+w), bottom=fminf(SCR_H,y+h);
+    if (right<=left || bottom<=top) return;
+    vita2d_draw_texture_tint_part_scale(t,left,top,(left-x)*tw/w,(top-y)*th/h,
+        (right-left)*tw/w,(bottom-top)*th/h,w/tw,h/th,tint);
 }
 
 int gfx_init(void) {

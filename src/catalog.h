@@ -65,6 +65,7 @@ typedef struct {
     PostText t[2];
     /* v2 (store.json): imagens no cache do cartão; vazio = usa as do VPK (data/posts) */
     char *cover_url, *download_icon_url, *shot_url[MAX_SHOTS];
+    char *shot_full_url[MAX_SHOTS]; /* optional screen-resolution screenshot */
     char notification_titleid[10];
     Download dls[MAX_DLS];
     int ndls;
