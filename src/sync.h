@@ -3,7 +3,7 @@
 
 #include "catalog.h"
 
-#define STORE_BASE "https://wolffsroom.github.io/WolffsRoomSite/"
+#define STORE_BASE "https://wolffsroom.store/"
 #define STORE_JSON STORE_BASE "store-v134.json"
 #define STORE_LEGACY_JSON STORE_BASE "store-v115.json"
 #define STORE_CACHE_JSON WS_CACHE "/store-v134.json"

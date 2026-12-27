@@ -8,7 +8,7 @@
 
 *Browse homebrew, ports, translations, mods, and community updates in a native PS Vita app.*
 
-[**Download**](https://github.com/WolffsRoom/WolffsStore/releases/latest) · [**Visit Website**](https://wolffsroom.github.io/WolffsRoomSite/) · [**Source Code**](https://github.com/WolffsRoom/WolffsStore)
+[**Download**](https://github.com/WolffsRoom/WolffsStore/releases/latest) · [**Visit Website**](https://wolffsroom.store/) · [**Source Code**](https://github.com/WolffsRoom/WolffsStore)
 
 [![Platform](https://img.shields.io/badge/Platform-PS%20Vita-FF0033?style=flat-square)](https://www.playstation.com/ps-vita/)
 [![Latest Release](https://img.shields.io/github/v/release/WolffsRoom/WolffsStore?style=flat-square&label=Release&color=212121)](https://github.com/WolffsRoom/WolffsStore/releases/latest)
@@ -21,11 +21,11 @@
 
 ## Overview
 
-**Wolff's Store** is an independent, native homebrew application that brings the [Wolff's Room](https://wolffsroom.github.io/WolffsRoomSite/) catalog to the PlayStation Vita.
+**Wolff's Store** is an independent, native homebrew application that brings the [Wolff's Room](https://wolffsroom.store/) catalog to the PlayStation Vita.
 
 Explore game ports, homebrew applications, utilities, plugins, translations, mods, and development news in a pixel-art interface inspired by the website. The Store supports **English and Brazilian Portuguese**, controller and touch input, animated transitions, sound effects, and background music.
 
-Content is maintained in the **[WolffsRoomSite](https://github.com/WolffsRoom/WolffsRoomSite)** repository. The Vita app synchronizes its catalog over the network and can fall back to cached or bundled data when offline.
+Content is maintained in the **[WolffsRoom.github.io](https://github.com/WolffsRoom/WolffsRoom.github.io)** repository. The Vita app synchronizes its catalog over the network and can fall back to cached or bundled data when offline.
 
 ### Current update: v1.3.29
 
@@ -170,7 +170,7 @@ Build using the existing generated catalog:
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 ```
 
-Regenerate bundled data from a local checkout of [WolffsRoomSite](https://github.com/WolffsRoom/WolffsRoomSite/) before building:
+Regenerate bundled data from a local checkout of [WolffsRoom.github.io](https://github.com/WolffsRoom/WolffsRoom.github.io/) before building:
 
 ```powershell
 pip install pillow pyyaml
@@ -189,9 +189,9 @@ The build script uses `atamanenko/vitasdk-softfp:latest` locally. GitHub Actions
 
 ## Links
 
-- **Website:** https://wolffsroom.github.io/WolffsRoomSite/
+- **Website:** https://wolffsroom.store/
 - **Latest Store release:** https://github.com/WolffsRoom/WolffsStore/releases/latest
-- **Website source and content:** https://github.com/WolffsRoom/WolffsRoomSite
+- **Website source and content:** https://github.com/WolffsRoom/WolffsRoom.github.io
 - **GitHub:** https://github.com/WolffsRoom
 - **YouTube:** https://www.youtube.com/@WolffsRoom
 

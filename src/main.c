@@ -4,7 +4,7 @@
 #endif
 #include "download_choice.h"
 /* Wolff's Store - o site Wolff's Room no PS Vita.
- * Mesmo visual, fontes, animações e sons do site (repo WolffsRoomSite). */
+ * Mesmo visual, fontes, animações e sons do site (repo WolffsRoom.github.io). */
 #include <psp2/appmgr.h>
 #include <psp2/common_dialog.h>
 #include <psp2/ctrl.h>
@@ -47,7 +47,7 @@ static void open_beta_key(void);
 #include "re4_texture_signature.h"
 
 #ifndef WS_VERSION
-#define WS_VERSION "1.3.35"
+#define WS_VERSION "1.3.36"
 #endif
 
 /* ================================================================ textos */
@@ -5486,13 +5486,13 @@ static void draw_update_notes(void) {
     /* Concise, user-visible update notes MUST change with every release. */
 #if WS_BACKGROUND_DATA
     static const char *pt[] = {
-        "Capturas em alta resolução ao abrir a imagem.",
-        "Ajustes visuais na rolagem e nas capturas.",
-        "RE4: aviso único, com acentuação corrigida."};
+        "Endereço do catálogo atualizado.",
+        "Compatível com o novo repositório do site.",
+        "Capturas HD e melhorias anteriores mantidas."};
     static const char *en[] = {
-        "High-resolution screenshots when opened.",
-        "Scrolling and screenshot rendering improvements.",
-        "RE4: one clear note, with corrected accents."};
+        "Catalog address updated.",
+        "Compatible with the renamed website repository.",
+        "HD screenshots and earlier improvements retained."};
 #else
     static const char *pt[] = {
         "RE4: MediaFire como servidor prioritario.",

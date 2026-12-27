@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Gera os dados do Wolff's Store a partir dos posts do site (repo WolffsRoomSite).
+"""Gera os dados do Wolff's Store a partir dos posts do site (repo WolffsRoom.github.io).
 
 Uso:
     pip install pillow pyyaml
-    python tools/gen_data.py <pasta do repo WolffsRoomSite>
+    python tools/gen_data.py <pasta do repo WolffsRoom.github.io>
 
 Lê content/posts/*/post.md e post.en.md com o mesmo leitor do site
 (tools/build.py) e grava em data/:
@@ -120,7 +120,7 @@ def font_body():
 
 def main():
     if len(sys.argv) < 2:
-        sys.exit('uso: python tools/gen_data.py <pasta do repo WolffsRoomSite>')
+        sys.exit('uso: python tools/gen_data.py <pasta do repo WolffsRoom.github.io>')
     site = os.path.abspath(sys.argv[1])
     sys.path.insert(0, os.path.join(site, 'tools'))
     import build  # leitor oficial dos posts do site
@@ -222,7 +222,7 @@ def main():
             put('trofeus', 1)
         if p.get('video_file'):
             vf = p['video_file']
-            put('video_arquivo', vf if vf.startswith('http') else 'https://wolffsroom.github.io/WolffsRoomSite/' + vf)
+            put('video_arquivo', vf if vf.startswith('http') else 'https://wolffsroom.store/' + vf)
         if p['progress'] is not None:
             put('progress', p['progress'])
         for lg, src in (('pt', p), ('en', {**p, **en})):
