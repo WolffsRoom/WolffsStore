@@ -168,6 +168,11 @@ int ws_bg_resume(void){
 int ws_bg_submit_icon(LpDataJob*job,const char*title,const char*titleid,const char*icon){
 #if WS_BACKGROUND_DATA
  int r=ws_bg_resume();if(r<0)return r;
+ if(job->reserved==LP_DATA_BETA_ZIP){
+  int c=sceIoRemove(LP_ZIP_READY);if(c<0&&(unsigned)c!=0x80010002u)return c;
+  int ok=0;for(int i=0;i<30;i++){if(read_ready(LP_ZIP_READY,LP_ZIP_TAG)==1){ok=1;break;}sceKernelDelayThread(100000);}
+  if(!ok){ws_bg_format_error(error,sizeof(error),WS_LOAD_RESTART,0);return WS_LOAD_RESTART;}
+ }
  if(job->reserved==LP_DATA_VPK_FILE){
   int c=sceIoRemove(LP_VPK_READY);if(c<0&&(unsigned)c!=0x80010002u)return c;
   int ok=0;for(int i=0;i<30;i++){if(read_ready(LP_VPK_READY,LP_VPK_TAG)==1){ok=1;break;}sceKernelDelayThread(100000);}

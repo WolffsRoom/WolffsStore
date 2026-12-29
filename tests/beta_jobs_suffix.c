@@ -9,14 +9,15 @@ int main(void){
   const char*needle=image==1?"cache/":image==2?"data/download-icons/":image==3?"ux0:app/":"app0:sce_sys/icon0.png";assert(strstr(j->notification_icon,needle));
   int count=created;assert(jobs_add_beta_mode("test",0,1)==id&&created==count);j->kind=JK_VPK;assert(jobs_add_beta_mode("test",0,1)==id&&created==count);j->state=J_DONE;
  }
- int id=jobs_add_beta("test",0);assert(id>0&&!jobs[id-1].background&&jobs[id-1].dl==-1&&!jobs[id-1].notification_icon[0]);
+ int id=jobs_add_beta("test",0);assert(id>0&&!jobs[id-1].background&&jobs[id-1].dl==0&&!jobs[id-1].notification_icon[0]);
  strcpy(project.slug,"no-im-not-a-human");
- id=jobs_add_beta_mode(project.slug,0,1);assert(id>0&&!jobs[id-1].background&&jobs[id-1].kind==JK_BETA_FILE);
- strcpy(project.assets[0].type,"data");id=jobs_add_beta_mode(project.slug,0,1);assert(id>0&&!jobs[id-1].background);
+ id=jobs_add_beta_mode(project.slug,0,1);assert(id>0&&jobs[id-1].background&&jobs[id-1].kind==JK_BETA_FILE);
+ strcpy(project.assets[0].type,"data");strcpy(project.assets[0].id,"data");
+ id=jobs_add_beta_mode(project.slug,0,1);assert(id>0&&jobs[id-1].background&&lp_zip_name_valid(jobs[id-1].file));
  allowed=0;
  int public_id=jobs_add_nothuman_public(0);assert(public_id>0&&jobs[public_id-1].kind==JK_NH_PUBLIC&&!jobs[public_id-1].background);
  assert(jobs_add_nothuman_public(0)==public_id);
  int data_id=jobs_add_nothuman_public(1);assert(data_id>0&&data_id!=public_id&&jobs[data_id-1].kind==JK_NH_PUBLIC);
  int combined_id=jobs_add_nothuman_public(2);assert(combined_id>0&&combined_id!=data_id&&combined_id!=public_id);assert(jobs_add_nothuman_public(3)<0);
- puts("PASS real beta job creation: access gate, VPK-only background, pinned size/hash, cached/bundled/installed/default icons, active/restored dedup and preserved foreground mode");
+ puts("PASS real beta job creation: access gate, VPK and ZIP background, pinned size/hash, cached/bundled/installed/default icons, active/restored dedup and preserved foreground mode");
 }

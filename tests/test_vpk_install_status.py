@@ -14,7 +14,11 @@ class VpkInstallStatusTests(unittest.TestCase):
         cls.policy=(ROOT/"src/vpk_version.h").read_text(encoding="utf-8")
 
     def test_store_records_completed_install(self):
-        self.assertIn("reg_set(j->slug, j->dl, kind, j->version, j->name, path);",self.main)
+        write=self.main.index("reg_set(j->slug,reg_index,kind,j->version,j->name,path);")
+        completed=self.main[self.main.rindex("if (j->state == J_DONE)",0,write):write]
+        self.assertIn("int reg_index=j->dl;",completed)
+        self.assertIn('if(kind==DL_VPK&&(!strcmp(j->slug,"no-im-not-a-human")||lp_beta_url(j->url)))reg_index=BETA_REG_VPK;',completed)
+        self.assertIn("if(reg_index>=0)",completed)
         self.assertIn("ws_vpk_installed_version(",self.main)
         self.assertIn("r && r->kind == DL_VPK ? r->path : NULL",self.main)
         self.assertIn("version_cmp(s->inst_ver, d->version) < 0",self.main)

@@ -12,7 +12,7 @@ typedef struct {
     volatile int cancel;             /* 1 = abortar */
 } NetProgress;
 
-enum { NET_OK = 0, NET_ERR = -1, NET_CANCELED = -2, NET_HTTP = -3, NET_DISK = -4, NET_OFFLINE = -5, NET_QUOTA = -6 };
+enum { NET_OK = 0, NET_ERR = -1, NET_CANCELED = -2, NET_HTTP = -3, NET_DISK = -4, NET_OFFLINE = -5, NET_QUOTA = -6, NET_CERT_TIME = -7 };
 
 void net_init(void);
 int net_online(int wait_ms);                       /* 1 se conectado */

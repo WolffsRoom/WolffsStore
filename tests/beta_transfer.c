@@ -16,5 +16,11 @@ int main(void){
  assert(lp_beta_request(&j,j.url,device,credential,0,request,8)<0);
  assert(!lp_beta_url(LP_BETA_PREFIX "game/vpk?extra=1")&&!lp_beta_url(LP_BETA_PREFIX "../vpk"));
  char a[33],b[33];lp_beta_transfer(&j,a);j.token++;lp_beta_transfer(&j,b);assert(strlen(a)==32&&strcmp(a,b));
+ j.reserved=LP_DATA_BETA_ZIP;strcpy(j.slug,"game");strcpy(j.title,"Beta");strcpy(j.url,LP_BETA_PREFIX "game/base");
+ strcpy(j.filename,"game.zip");assert(lp_zip_name_valid(j.filename)&&!lp_vpk_name_valid(j.filename));
+ assert(lp_beta_request(&j,j.url,device,credential,0,request,sizeof(request))>0&&strstr(request,"Authorization: Bearer"));
+ assert(lp_beta_request(&j,"https://example.org/game.zip",device,credential,0,request,sizeof(request))<0);
+ assert(!lp_zip_name_valid("../file.zip")&&!lp_zip_name_valid("file.vpk"));
+ char name[128];assert(lp_zip_candidate("game.zip",2,name,sizeof(name))==0&&!strcmp(name,"game (2).zip"));
  puts("PASS authenticated beta range requests: exact origin/path, main+isolated owners, no credential forwarding, validation and stable transfer tracking");
 }

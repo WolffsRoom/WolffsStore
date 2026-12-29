@@ -7,7 +7,7 @@ int main(void) {
     ops[4] = (Op){.image_kind=1,.image_index=5,.y=-300,.h=100};
     prepare_visible_images();
     assert(seen[1]==1 && seen[2]==0 && seen[4]==0 && seen[5]==0 && shots[3]==1 && decoded==1);
-    now_s=.05; prepare_visible_images(); assert(seen[1]==1 && decoded==1);
+    now_s=.01; prepare_visible_images(); assert(seen[1]==1 && decoded==1);
     now_s=1; cam=900; prepare_visible_images();
     assert(seen[2]==1 && decoded==2);
     first_sync=1; now_s=2; prepare_visible_images();

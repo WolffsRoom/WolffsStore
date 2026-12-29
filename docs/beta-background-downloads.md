@@ -1,4 +1,13 @@
-# Authenticated beta VPK background downloads
+# Authenticated beta downloads
+
+Store 1.3.37 also queues authenticated data ZIPs. The LiveArea service must
+answer the beta-zip.ready probe before the Store sends a ZIP job. Restart
+the Vita after updating. The service saves the verified archives in
+`ux0:Downloads/`. Return to Downloads in the Store to install a VPK.
+The combined Not Human installer verifies the data before installing the
+VPK and reuses an existing compatible base. The game still requires beta access.
+
+## Transport and access checks
 
 Store 1.3.27 uses the existing device-bound beta credential and server ACL. No
 backend/authentication rules were changed. Only main/isolated Store owners and

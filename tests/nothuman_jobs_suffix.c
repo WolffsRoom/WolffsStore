@@ -1,5 +1,5 @@
 static Job job(int data){
- Job j={0};strcpy(j.slug,"no-im-not-a-human");strcpy(j.version,project.version);
+ Job j={0};j.used=1;strcpy(j.slug,"no-im-not-a-human");strcpy(j.version,project.version);
  BetaAsset*a=&project.assets[data?1:0];
  snprintf(j.url,sizeof(j.url),BETA_API "/v1/download/%s/%s",j.slug,a->id);
  strcpy(j.background_sha256,a->sha256);j.size_hint=a->size;return j;
@@ -27,6 +27,22 @@ int main(void){
  reset();ready=0;access_ok=0;j=job(1);j.dl=1;run_nothuman_install(&j,1);assert(j.state==J_DONE&&downloads_data==1&&!downloads_vpk&&!installs&&!beta_lookups);
  reset();ready=0;access_ok=0;j=job(0);j.dl=2;run_nothuman_install(&j,1);assert(j.state==J_DONE&&downloads_data==1&&downloads_vpk==1&&public_transfers==2&&!beta_lookups&&installs==1);
  reset();access_ok=0;j=job(0);j.dl=2;run_nothuman_install(&j,1);assert(j.state==J_DONE&&!downloads_data&&downloads_vpk==1&&installs==1);
+ reset();manifest_fail=-NH_MANIFEST_CLOCK;j=job(0);j.dl=0;run_nothuman_install(&j,1);
+ assert(j.state==J_ERROR&&strstr(j.msg,"Date & Time")&&!public_transfers&&!private_transfers&&!installs);
  reset();manifest_fail=1;j=job(0);j.dl=0;run_nothuman_install(&j,1);assert(j.state==J_ERROR&&!public_transfers&&!private_transfers&&!installs);
+ reset();ready=0;j=job(0);j.background=1;j.dl=2;run_nothuman_install(&j,1);
+ assert(sent_vpk==1&&sent_zip==1&&j.dl==2&&jobs[0].dl==1&&!downloads_data&&!downloads_vpk);
+ assert(strstr(j.url,"downloads.wolffsroom.store")&&!lp_beta_url(j.url));
+ reset();j=job(0);j.background=1;run_nothuman_beta(&j);
+ assert(sent_vpk==2&&sent_zip==1&&lp_beta_url(j.url)&&j.dl==2);
+ reset();ready=1;j=job(0);j.background=1;run_nothuman_beta(&j);
+ assert(sent_vpk==3&&sent_zip==1);
+ reset();ready=0;j=job(1);j.background=1;run_nothuman_beta(&j);
+ assert(sent_vpk==3&&sent_zip==2&&j.dl==1&&lp_beta_url(j.url));
+ reset();ready=0;j=job(0);j.background=1;j.dl=0;run_nothuman_install(&j,1);
+ assert(sent_vpk==4&&sent_zip==2&&j.dl==0);
+ reset();access_ok=0;j=job(0);j.background=1;run_nothuman_beta(&j);
+ assert(j.state==J_ERROR&&sent_vpk==4&&sent_zip==2);
+ puts("PASS background dispatch: both files, VPK only, ZIP only, installed base, active dependency, revoked access");
  puts("PASS independent public buttons: VPK never downloads data even on a fresh install; data never downloads VPK; combined install prepares both; combined update reuses data");
 }

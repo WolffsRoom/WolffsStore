@@ -14,3 +14,6 @@ static int prepare_image(int kind, int index, int *budget) {
     return 0;
 }
 static void make_mosaic(void) { ++mosaics; }
+
+static void vita2d_wait_rendering_done(void){}
+static int art_rebind;

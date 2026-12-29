@@ -3,6 +3,7 @@ import copy,json,pathlib,subprocess,tempfile
 
 def main():
     binary='/project/build-host/nothuman-public'
+    subprocess.run([binary,'clock'],check=True)
     prefix='https://downloads.wolffsroom.store/v1/download/nothuman/'
     fixture={'schema':1,'slug':'no-im-not-a-human','version':'0.20-bootfix1','downloads':[
         {'type':'vpk','name':'NoNotHuman-Vita-v0.20-ExternalData.vpk','url':prefix+'0.20-bootfix1/NoNotHuman-Vita-v0.20-ExternalData.vpk','sha256':'a'*64,'size':35062529},

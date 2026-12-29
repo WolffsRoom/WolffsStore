@@ -29,11 +29,17 @@ unsigned char *wrt_read(const char *path, int *w, int *h) {
 }
 
 vita2d_texture *tex_from_rgba(const unsigned char *rgba, int w, int h, int pixel) {
+    if(!rgba||w<=0||h<=0||w>4096||h>4096)return NULL;
     vita2d_texture *t = vita2d_create_empty_texture_format(w, h, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR);
     if (!t) return NULL;
     unsigned char *dst = vita2d_texture_get_datap(t);
     unsigned stride = vita2d_texture_get_stride(t);
-    for (int y = 0; y < h; y++) memcpy(dst + y * stride, rgba + (size_t)y * w * 4, (size_t)w * 4);
+    if(!dst||stride<(unsigned)w*4){vita2d_free_texture(t);return NULL;}
+    for(int y=0;y<h;y++){
+        unsigned char *row=dst+(size_t)y*stride;
+        memcpy(row,rgba+(size_t)y*w*4,(size_t)w*4);
+        for(unsigned k=w*4;k+4<=stride;k+=4)memcpy(row+k,row+w*4-4,4);
+    }
     if (pixel) vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_POINT, SCE_GXM_TEXTURE_FILTER_POINT);
     else vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
     return t;
@@ -213,7 +219,7 @@ void frame_rect(float x, float y, float w, float h, float t, unsigned c) {
 
 /* Uma borda repetida: tiles inteiros centrados, cortados nas pontas (CSS repeat). */
 static void edge(vita2d_texture *t, int sl, int mid, int horiz, float x, float y, float len, int sx, int sy, unsigned tint) {
-    if (len <= 0) return;
+    if (len <= 0 || mid<=0) return;
     int n = (int)(len / mid) + 2;
     float start = (len - n * mid) / 2.f;
     for (int i = 0; i < n; i++) {

@@ -270,6 +270,9 @@ int net_json_verified(const char *url, const char *post_json, char *reply, int r
     CURLcode result = curl_easy_perform(c);
     long http = 0;
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &http);
+    long verify_result = 0;
+    if (result == CURLE_PEER_FAILED_VERIFICATION)
+        curl_easy_getinfo(c, CURLINFO_SSL_VERIFYRESULT, &verify_result);
     if (headers) curl_slist_free_all(headers);
     curl_easy_cleanup(c);
     free(trust.data);
@@ -278,6 +281,10 @@ int net_json_verified(const char *url, const char *post_json, char *reply, int r
     else snprintf(err, sizeof(err), "HTTPS (%d): %.120s", (int)result,
                   tls_error[0] ? tls_error : curl_easy_strerror(result));
     free(m.buf);
+    if (verify_result == X509_V_ERR_CERT_NOT_YET_VALID || verify_result == X509_V_ERR_CERT_HAS_EXPIRED) {
+        snprintf(err,sizeof(err),"Check the PS Vita date and time. Certificate dates could not be verified.");
+        return NET_CERT_TIME;
+    }
     return result == CURLE_OK ? (int)http : -1;
 }
 

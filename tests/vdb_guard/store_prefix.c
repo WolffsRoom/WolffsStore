@@ -24,3 +24,5 @@ static int jobs_add_background(Post*p,int i,const char*t){(void)p;(void)i;(void)
 static int jobs_add(Post*p,int i,const char*t,int flag){(void)p;(void)i;(void)t;(void)flag;++jobs;return 0;}
 #define V_DLS 1
 static void go(int x,int y){(void)x;(void)y;}
+static int jobs_add_nothuman_mode(int d,int bg){(void)d;(void)bg;return 0;}
+static void toast(const char *s){(void)s;}

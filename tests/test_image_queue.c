@@ -37,5 +37,11 @@ int main(void) {
     ws_image_queue_finish(&q, active, 0, 0);
     assert(!ws_image_queue_add(&q, "store/overflow.jpg", 29));
     assert(ws_image_queue_add(&q, "store/overflow.jpg", 30));
+    WsImageQueue scrolled={0};
+    assert(ws_image_queue_add(&scrolled,"old.webp",1));
+    assert(ws_image_queue_add(&scrolled,"visible.webp",2));
+    int top=ws_image_queue_take(&scrolled);
+    assert(!strcmp(scrolled.entries[top].path,"visible.webp"));
+    assert(ws_image_queue_take(&scrolled)>=0);
     puts("PASS image queue: deduplication, active requests, FIFO, bounded memory, failure cooldown and recovery");
 }

@@ -37,7 +37,11 @@ done:json_free(root);return result;
 }
 
 int nh_public_project(BetaProject *project,char urls[2][512]){
- char *reply=malloc(16384);if(!reply)return -1;
+ char *reply=malloc(16384);if(!reply)return NH_MANIFEST_MEMORY;
  int status=net_json_verified(WS_NH_PUBLIC_MANIFEST,NULL,reply,16384);
- int result=status==200?nh_public_parse(reply,project,urls):-1;free(reply);return result;
+ int result=NH_MANIFEST_OFFLINE;
+ if(status==NET_CERT_TIME)result=NH_MANIFEST_CLOCK;
+ else if(status==200)result=nh_public_parse(reply,project,urls)==0?0:NH_MANIFEST_FORMAT;
+ free(reply);
+ return result;
 }

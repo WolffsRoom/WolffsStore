@@ -10,6 +10,7 @@
 #include <psp2/ctrl.h>
 #include <psp2/ime_dialog.h>
 #include <psp2/io/stat.h>
+#include <psp2/io/fcntl.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/sysmodule.h>
@@ -31,6 +32,7 @@
 #include "install.h"
 #include "jobs.h"
 #include "background_data.h"
+#include "vendor/liveareaplus/beta_transfer.h"
 #include "background_check.h"
 #include "video.h"
 #include "net.h"
@@ -47,7 +49,7 @@ static void open_beta_key(void);
 #include "re4_texture_signature.h"
 
 #ifndef WS_VERSION
-#define WS_VERSION "1.3.36"
+#define WS_VERSION "1.3.37"
 #endif
 
 /* ================================================================ textos */
@@ -263,7 +265,15 @@ static vita2d_texture *shot_tex[16];
 static vita2d_texture *viewer_full_tex;
 static int viewer_full_index=-1, viewer_full_failed=-1;
 static int shot_count = 0, viewer = -1;
-static unsigned char cover_loaded[MAX_POSTS], icon_loaded[MAX_POSTS], shot_loaded[16];
+/* The LRU owns the textures. Post and gallery slots only borrow them. */
+typedef struct {char key[288];vita2d_texture *tex;unsigned bytes,last;int final;} Artwork;
+#define ART_SLOTS 48
+#define ART_BYTES (16u*1024*1024)
+static Artwork art[ART_SLOTS];
+static unsigned art_clock,art_bytes;
+static int art_rebind;
+typedef struct {double retry;int failures;} ArtRetry;
+static ArtRetry cover_retry[MAX_POSTS],icon_retry[MAX_POSTS],shot_retry[16];
 
 /* Linha do tempo da intro, em segundos depois do toque/START */
 #define T_TV    .30   /* TV liga com a capa do projeto atual, grande no centro */
@@ -514,6 +524,31 @@ typedef struct {
     char inst_ver[24];
     char tid[16]; /* VPK instalado: TitleID para o botão Abrir */
 } DlStatus;
+/* A beta can exist only in the private feed, with no catalog Download row.
+ * Reserve a separate registry slot so a data or mod entry cannot hide it. */
+#define BETA_REG_VPK 100
+static int beta_installed(const Post *p,DlStatus *st){
+ memset(st,0,sizeof(*st));
+ RegEntry *r=reg_find(p->slug,BETA_REG_VPK);
+ int nh=!strcmp(p->slug,"no-im-not-a-human");
+ if(!r&&nh)r=reg_find(p->slug,0);
+ if(!r&&!nh&&p->ndls)return 0;
+ const char *saved=r&&r->kind==DL_VPK&&!strncmp(r->path,"ux0:app/",8)?r->path+8:"";
+ const char *known=!strcmp(p->slug,"no-im-not-a-human")?"NHVT00001":p->notification_titleid;
+ for(int i=0;i<2;i++){
+  const char *id=i?known:saved;
+  if(!lp_data_icon_title_valid(id)||!strcmp(id,"WFFS00042")||!strcmp(id,"WFFS90042"))continue;
+  if(!strcmp(p->slug,"no-im-not-a-human")&&strcmp(id,known))continue;
+  char path[96],ver[24]="",actual[16]="";
+  snprintf(path,sizeof(path),"ux0:app/%s/sce_sys/param.sfo",id);
+  if(sfo_get(path,"TITLE_ID",actual,sizeof(actual))||strcmp(actual,id)||sfo_get(path,"APP_VER",ver,sizeof(ver)))continue;
+  snprintf(st->tid,sizeof(st->tid),"%s",id);
+  snprintf(st->inst_ver,sizeof(st->inst_ver),"%s",ws_vpk_installed_version(ver,r?r->version:NULL,r?r->path:NULL,id));
+  st->installed=1;return 1;
+ }
+ return 0;
+}
+
 
 /* Identify the active pack on disk, even if installed outside the Store or
  * registered against an older catalog index. Never hash hundreds of MB on UI. */
@@ -782,9 +817,11 @@ static void card(int pi, float x, float y, float h, double pop) {
         frame(x+12,y+12,cw,28,C_GOLD,C_GOLD,-1)->bold=2;
         body(chip,x+23,y+13,C_WHITE)->bold=1;
     }
-    if (p->ndls) {
+    DlStatus beta_card;
+    int has_beta=beta_installed(p,&beta_card);
+    if (p->ndls||has_beta) {
         /* etiqueta no canto da capa: atualização disponível ou o tipo do download */
-        const char *chip = p->dls[0].type == DL_TRANS ? TXT(S_CHIP_TRANS) : (p->dls[0].type == DL_PLUGIN || p->dls[0].type == DL_TAI_PLUGIN) ? "Plugin" : "VPK";
+        const char *chip = has_beta?TXT(S_CHIP_INSTALLED):p->dls[0].type == DL_TRANS ? TXT(S_CHIP_TRANS) : (p->dls[0].type == DL_PLUGIN || p->dls[0].type == DL_TAI_PLUGIN) ? "Plugin" : "VPK";
         for (int i = 0; i < p->ndls; i++) {
             DlStatus s;
             dl_status(p, i, &s);
@@ -1444,20 +1481,16 @@ static void update_viewer_image(void) {
 
 static void free_shots(void) {
     free_viewer_image();
-    vita2d_wait_rendering_done();
-    for (int i = 0; i < 16; i++)
-        if (shot_tex[i]) {
-            vita2d_free_texture(shot_tex[i]);
-            shot_tex[i] = NULL;
-        }
+    memset(shot_tex,0,sizeof(shot_tex));
     shot_count = 0;
 }
 
 static void load_shots(int pi) {
+    art_rebind=1;
     free_shots();
     shot_count = g_posts[pi].shots < 16 ? g_posts[pi].shots : 16;
     if (shot_count < 0) shot_count = 0;
-    memset(shot_loaded, 0, sizeof(shot_loaded));
+    memset(shot_retry, 0, sizeof(shot_retry));
 }
 
 static int post_date_display(const char *iso, char *out, size_t len) {
@@ -2010,6 +2043,15 @@ static void build_post(int pi) {
             yy += (it >= 0 ? items[it].h : 48) + 12;
         }
 #ifdef WS_BETA_TEST
+        if(nh_files&1){
+            DlStatus b;
+            if(beta_installed(p,&b)){
+                char line[96];snprintf(line,sizeof(line),"%s%s",TXT(S_INSTALLED_V),b.inst_ver);
+                yy+=para(keep(line),rx+in,yy,rw-2*in,C_GOLD,0,2,0)+8;
+                int it=button(TXT(S_OPEN_APP),rx+in,yy,rw-2*in,1,A_LAUNCH,-1,keep(b.tid),-1);
+                yy+=(it>=0?items[it].h:48)+12;
+            }
+        }
         if(nh_files==3){
             int it=button(lang==LANG_PT?"Instalar / Atualizar jogo":"Install / Update game",rx+in,yy,rw-2*in,1,A_NH_PUBLIC,2,NULL,-1);
             yy+=(it>=0?items[it].h:48)+12;
@@ -2026,7 +2068,15 @@ static void build_post(int pi) {
         yy+=heading("BETA TESTING",rx+in,yy,iw,2,C_GOLD,0,0,1,24)+16;
         yy+=para(keep(bp.version),rx+in,yy,iw,C_MUTED,0,2,0)+10;
         if(bp.notes[0])yy+=para(keep(bp.notes),rx+in,yy,iw,C_TEXT,0,8,0)+14;
+        DlStatus bst;
+        int opened_beta=0;
         for(int bi=0;bi<bp.count;bi++){
+            if(!opened_beta&&!strcmp(bp.assets[bi].type,"vpk")&&beta_installed(p,&bst)){
+                char line[96];snprintf(line,sizeof(line),"%s%s",TXT(S_INSTALLED_V),bst.inst_ver);
+                yy+=para(keep(line),rx+in,yy,iw,C_GOLD,0,2,0)+8;
+                int ob=button(TXT(S_OPEN_APP),rx+in,yy,iw,1,A_LAUNCH,-1,keep(bst.tid),-1);
+                yy+=(ob>=0?items[ob].h:48)+12;opened_beta=1;
+            }
             char label[160],sz[24];fmt_size(bp.assets[bi].size,sz,sizeof(sz));
             snprintf(label,sizeof(label),"%s: %s (%s)",!strcmp(bp.assets[bi].type,"vpk")?"VPK":"Data",bp.assets[bi].name,sz);
             yy+=para(keep(label),rx+in,yy,iw,C_WHITE,0,3,0)+8;
@@ -2035,7 +2085,7 @@ static void build_post(int pi) {
             int bit=button(action,rx+in,yy,iw,1,A_BETA_DL,bi,NULL,-1);
             yy+=(bit>=0?items[bit].h:48)+12;
         }
-        const char *install_note=!strcmp(p->slug,"no-im-not-a-human")?(lang==LANG_PT?"Beta fechada. A primeira instalacao inclui os dados em ux0:data/NotHuman. Atualizacoes compativeis mantem esses dados. Aguarde a instalacao terminar na Store.":"Closed beta. The first installation includes game data in ux0:data/NotHuman. Compatible updates keep those data files. Wait for installation to finish in the Store."):(lang==LANG_PT?"Arquivos em ux0:Downloads/Beta.":"Files in ux0:Downloads/Beta.");
+        const char *install_note=!strcmp(p->slug,"no-im-not-a-human")?(lang==LANG_PT?"Beta fechada. A primeira instalacao inclui os dados em ux0:data/NotHuman. Atualizacoes compativeis mantem esses dados. Na LiveArea, finalize em Downloads.":"Closed beta. The first installation includes game data in ux0:data/NotHuman. Compatible updates keep those data files. Finish background installs in Downloads."):(lang==LANG_PT?"Arquivos em Downloads ou Downloads/Beta.":"Files in Downloads or Downloads/Beta.");
         yy+=para(install_note,rx+in,yy,iw,C_MUTED,0,6,0)+8;
          if(bp.report){int first=nops;int bit=button("Report Issue",rx+in,yy,iw,0,A_BETA_REPORT,0,NULL,-1);
           for(int oi=first;oi<nops;oi++)if(ops[oi].type==OP_TITLE||ops[oi].type==OP_FRAME)ops[oi].c=ops[oi].cf=C_PROGRESS_LOW;
@@ -2171,7 +2221,8 @@ static void build_post(int pi) {
 }
 
 static const char *job_state_text(const Job *j) {
-    if(jobs_vpk_ready(j))return lang==LANG_PT?"Pronto para instalar":"Ready to install";
+    if(j->bg_installed&&j->state==J_DONE)return TXT(S_ST_INSTALLED);
+    if(jobs_install_ready(j))return lang==LANG_PT?"Pronto para instalar":"Ready to install";
     if(j->paused&&j->state<J_DONE)return j->paused==1?(lang==LANG_PT?"Pausado":"Paused"):(lang==LANG_PT?"Aguarde...":"Please wait...");
     if (j->background && (j->state == J_INSTALL || j->state == J_RESOLVE) && j->msg[0]) return j->msg;
     switch (j->state) {
@@ -2188,7 +2239,7 @@ static const char *job_state_text(const Job *j) {
 
 /* Use the queued job snapshot, not the mutable catalog: textures also use JK_DATA. */
 static const char *job_file_label(const Job *j) {
-    if((j->kind==JK_NH_PUBLIC||j->kind==JK_BETA_FILE)&&!strcmp(j->slug,"no-im-not-a-human")){
+    if(j->kind==JK_NH_PUBLIC||j->kind==JK_BETA_FILE){
         const char *ext=strrchr(j->file,'.');
         if(ext&&!strcasecmp(ext,".vpk"))return lang==LANG_PT?"Arquivo: VPK":"File: VPK";
         if(ext&&!strcasecmp(ext,".zip"))return lang==LANG_PT?"Arquivo: Dados":"File: Data";
@@ -2269,7 +2320,14 @@ static void build_dls(void) {
         body(keep(label), tx, y + 44 + extra, C_MUTED);
         Op *o = op(OP_JOBROW, tx, y + 76 + extra, tw, 64);
         o->scale = j->id;
-        if(jobs_vpk_ready(j))button(lang==LANG_PT?"Instalar":"Install",692,y+20+extra*.5f,220,0,A_INSTALL_READY,j->id,NULL,-1);
+        if(jobs_install_ready(j))button(lang==LANG_PT?"Instalar":"Install",692,y+20+extra*.5f,220,0,A_INSTALL_READY,j->id,NULL,-1);
+        else if(pi>=0&&j->state==J_DONE&&(j->bg_installed||j->source_id||!j->background)&&
+                (j->kind==JK_VPK||j->bg_fileonly==LP_DATA_VPK_FILE)&&
+                (lp_beta_url(j->url)||!strcmp(j->slug,"no-im-not-a-human"))){
+            DlStatus st;
+            if(beta_installed(&g_posts[pi],&st))
+                button(TXT(S_OPEN_APP),692,y+20+extra*.5f,220,1,A_LAUNCH,-1,keep(st.tid),-1);
+        }
         if(j->state<J_DONE){
             float by=y+20+extra*.5f;
             if(j->background&&j->can_pause&&j->paused!=2){
@@ -2287,9 +2345,13 @@ static void build_dls(void) {
         int pi = -1;
         for (int i = 0; i < g_nposts; i++)
             if (!strcmp(g_posts[i].slug, e->slug)) pi = i;
-        if (pi < 0 || e->dl >= g_posts[pi].ndls) continue;
+        if (pi < 0 || e->dl<0) continue;
+        int beta_entry=e->kind==DL_VPK&&(e->dl==BETA_REG_VPK||(!strcmp(e->slug,"no-im-not-a-human")&&e->dl==0));
+        if(!beta_entry&&e->dl>=g_posts[pi].ndls)continue;
+        if(beta_entry&&e->dl!=BETA_REG_VPK&&reg_find(e->slug,BETA_REG_VPK))continue;
         DlStatus st;
-        dl_status(&g_posts[pi], e->dl, &st);
+        if(beta_entry)beta_installed(&g_posts[pi],&st);
+        else dl_status(&g_posts[pi], e->dl, &st);
         if (!st.installed) continue;
         if (!shown++) {
             y += 20;
@@ -2297,7 +2359,7 @@ static void build_dls(void) {
             rect(24, y, 912, 4, C_LINE);
             y += 4 + 20;
         }
-        const Download *d = &g_posts[pi].dls[e->dl];
+        const Download *d = beta_entry?NULL:&g_posts[pi].dls[e->dl];
         float rh = 96;
         int first = nops;
         rect(24, y, 912, rh, C_PANEL);
@@ -2308,13 +2370,13 @@ static void build_dls(void) {
         if(icon){Op*im=op(OP_TEX,48,y+16,64,64);im->image_kind=3;im->image_index=pi;im->c=C_WHITE;}
         const char *display_name = g_posts[pi].t[lang].title;
         if (!display_name || !display_name[0])
-            display_name = e->name[0] ? e->name : d->name;
+            display_name = e->name[0] ? e->name : d?d->name:e->slug;
         if (wrap_title(display_name, 2, 560, lines, 1, buf2, sizeof(buf2)))
             title(keep(lines[0]), tx, y + 20, 2, C_WHITE, 0);
         char s[192];
         snprintf(s, sizeof(s), "%s%s", TXT(S_INSTALLED_V), st.inst_ver[0] ? st.inst_ver : "?");
         if (st.update) snprintf(s + strlen(s), sizeof(s) - strlen(s), " \xb7 %s%s", TXT(S_ST_NEWVER), d->version);
-        else snprintf(s + strlen(s), sizeof(s) - strlen(s), " \xb7 %s", TXT(S_ST_UPTODATE));
+        else if(!beta_entry)snprintf(s + strlen(s), sizeof(s) - strlen(s), " \xb7 %s", TXT(S_ST_UPTODATE));
         snprintf(s + strlen(s), sizeof(s) - strlen(s), " \xb7 %s", e->path);
         para(s, tx, y + 50, 642-tx+48, st.update ? C_WHITE : C_MUTED, 0, 1, st.update);
         if (st.update) button(TXT(S_DL_UPDATE), 936 - 24 - 220, y + 24, 220, 1, A_REGUPD, r, NULL, -1);
@@ -2419,7 +2481,11 @@ static void rebuild(void) {
 /* ================================================================ desenho */
 
 static void draw_image_placeholder(float x, float y, float w, float h, float alpha) {
-    vita2d_draw_rectangle(x, y, w, h, col_alpha(C_PANEL, alpha));
+    if(!isfinite(x)||!isfinite(y)||!isfinite(w)||!isfinite(h)||w<=0||h<=0||alpha<=0)return;
+    float l=fmaxf(x,0),top=fmaxf(y,0),right=fminf(SCR_W,x+w),bottom=fminf(SCR_H,y+h);
+    if(right<=l||bottom<=top)return;
+    vita2d_draw_rectangle(l,top,right-l,bottom-top,col_alpha(C_PANEL, alpha));
+    if(y<0||x<0||y+h>SCR_H||x+w>SCR_W||h<24)return;
     unsigned shade = col_alpha(C_BORDER, alpha * (.22f + .08f * sinf((float)now_s * 3.f)));
     float bar = fmaxf(4.f, fminf(12.f, h / 12.f));
     vita2d_draw_rectangle(x + w * .12f, y + h * .40f, w * .62f, bar, shade);
@@ -2691,7 +2757,7 @@ done:
 /* Capa do projeto atual: liga a TV grande no centro, depixeliza e encaixa no palco da página. */
 static void draw_stage(const Op *o, float oy) {
     float x = o->x, y = o->y - oy, w = o->w, h = o->h;
-    vita2d_texture *cov = cover_tex[feat];
+    vita2d_texture *cov = feat>=0&&feat<g_nposts?cover_tex[feat]:NULL;
     if (!started) return;
     if (!cov) { draw_image_placeholder(x, y, w, h, 1); return; }
     /* duas linhas do tempo: a intro completa e a volta para o início (mais curta, sem deslizar) */
@@ -2750,9 +2816,11 @@ static void draw_stage(const Op *o, float oy) {
         }
         halo_draw(rx - in, ry - in, rw + 2 * in, rh + 2 * in, 1, al);
     }
-    vita2d_enable_clipping();
-    vita2d_set_clip_rectangle((int)cx, (int)cy, (int)(cx + cw), (int)(cy + ch));
-    vita2d_draw_rectangle(rx, ry, rw, rh, RGBA8(0, 0, 0, 0xFF));
+    /* Clip the TV aperture and source coordinates together. A scrolled
+       stage can have a negative top, invalid for a hardware clip region. */
+    float left=fmaxf(0,cx),top=fmaxf(0,cy),right=fminf(SCR_W,cx+cw),bottom=fminf(SCR_H,cy+ch);
+    if(right<=left||bottom<=top||rw<=0||rh<=0)return;
+    vita2d_draw_rectangle(left,top,right-left,bottom-top,RGBA8(0,0,0,0xFF));
     int layer = -1;
     if (!done)
         for (int mm = mos_first; mm < 8; mm++)
@@ -2760,10 +2828,11 @@ static void draw_stage(const Op *o, float oy) {
                 layer = mm;
                 break;
             }
-    if (layer >= 0 && mos_tex[layer]) tex_draw(mos_tex[layer], rx, ry, rw, rh, C_WHITE);
-    else if (cov) tex_draw(cov, rx, ry, rw, rh, C_WHITE);
-    if (br > 1) vita2d_draw_rectangle(rx, ry, rw, rh, col_alpha(C_WHITE, (br - 1) / 3 * .8f));
-    vita2d_disable_clipping();
+    vita2d_texture *image=layer>=0&&mos_tex[layer]?mos_tex[layer]:cov;
+    float us=vita2d_texture_get_width(image)/rw,vs=vita2d_texture_get_height(image)/rh;
+    if(us>0&&vs>0)vita2d_draw_texture_tint_part_scale(image,left,top,(left-rx)*us,(top-ry)*vs,
+        (right-left)*us,(bottom-top)*vs,1/us,1/vs,C_WHITE);
+    if(br>1)vita2d_draw_rectangle(left,top,right-left,bottom-top,col_alpha(C_WHITE,(br-1)/3*.8f));
 }
 
 /* ---------------------------------------------------------------- página */
@@ -2974,9 +3043,9 @@ static void draw_page(void) {
             break;
         case OP_TEX: {
             vita2d_texture *t = o->tex;
-            if (o->image_kind == 1) t = cover_tex[o->image_index];
-            else if (o->image_kind == 2) t = shot_tex[o->image_index];
-            else if (o->image_kind == 3) t = download_icon_tex[o->image_index];
+            if (o->image_kind == 1) t = (unsigned)o->image_index<(unsigned)g_nposts?cover_tex[o->image_index]:NULL;
+            else if (o->image_kind == 2) t = (unsigned)o->image_index<(unsigned)shot_count?shot_tex[o->image_index]:NULL;
+            else if (o->image_kind == 3) t = (unsigned)o->image_index<(unsigned)g_nposts?download_icon_tex[o->image_index]:NULL;
             if (t) tex_draw(t, x, y, o->w, o->h, c);
             else if (o->image_kind) draw_image_placeholder(x, y, o->w, o->h, al);
             break;
@@ -3368,8 +3437,9 @@ static void close_data_choice(int accept) {
 #ifdef WS_BETA_TEST
     if(beta==2){
         data_choice_post=data_choice_dl=-1;
-        if(!accept||background){sfx("back");return;}
-        int id=jobs_add_nothuman_public(di);
+        if(!accept||(background&&!background_downloads)){sfx("back");return;}
+        if(background&&ws_vdb_request())return;
+        int id=jobs_add_nothuman_mode(di,background);
         if(id>=0){sfx("download");go(V_DLS,0);}else toast("Download queue unavailable");
         return;
     }
@@ -4144,7 +4214,7 @@ static void activate(int it) {
     case A_BETA_DL:
         if(view==V_POST&&view_post>=0&&view_post<g_nposts){
             BetaProject bp;
-            if(background_downloads&&strcmp(g_posts[view_post].slug,"no-im-not-a-human")&&beta_project(g_posts[view_post].slug,&bp)&&x->arg>=0&&x->arg<bp.count&&!strcmp(bp.assets[x->arg].type,"vpk")){
+            if(background_downloads&&beta_project(g_posts[view_post].slug,&bp)&&x->arg>=0&&x->arg<bp.count){
                 data_choice_beta=1;data_choice_post=view_post;data_choice_dl=x->arg;data_choice_row=0;sfx("open");break;
             }
             int id=jobs_add_beta(g_posts[view_post].slug,x->arg);
@@ -4758,7 +4828,7 @@ static void free_mosaic(void) {
 
 static void make_mosaic(void) {
     /* as 8 camadas da depixelização (larguras 12..288), por média de blocos, lidas da própria capa */
-    vita2d_texture *c = cover_tex[feat];
+    vita2d_texture *c = feat>=0&&feat<g_nposts?cover_tex[feat]:NULL;
     free_mosaic();
     if (!c) return;
     int w = vita2d_texture_get_width(c), h = vita2d_texture_get_height(c);
@@ -4789,73 +4859,114 @@ static void make_mosaic(void) {
 }
 
 static void free_covers(void) {
-    memset(cover_loaded, 0, sizeof(cover_loaded));
-    memset(icon_loaded, 0, sizeof(icon_loaded));
-    for (int i = 0; i < MAX_POSTS; i++) {
-        if(download_icon_tex[i]){vita2d_free_texture(download_icon_tex[i]);download_icon_tex[i]=NULL;}
-        if (cover_tex[i]) {
-            vita2d_free_texture(cover_tex[i]);
-            cover_tex[i] = NULL;
-        }
-    }
+    art_rebind=1;
+    memset(cover_retry,0,sizeof(cover_retry));
+    memset(icon_retry,0,sizeof(icon_retry));
+    memset(cover_tex,0,sizeof(cover_tex));
+    memset(download_icon_tex,0,sizeof(download_icon_tex));
 }
 
-static void load_covers(void) {
-    if (feat >= 0 && feat < g_nposts && g_posts[feat].cover) {
-        cover_tex[feat] = load_image(g_posts[feat].cover_url, g_posts[feat].slug,
-                                     "cover.wrt", g_posts[feat].pixel);
-        char path[256];
-        const char *rel = g_posts[feat].cover_url;
-        if (rel && *rel) store_cache_path(rel, path, sizeof(path));
-        cover_loaded[feat] = rel && *rel && fs_exists(path) ? 2 : 1;
+static void art_release(Artwork *entry) {
+    vita2d_texture *t=entry->tex;
+    if(!t)return;
+    for(int i=0;i<MAX_POSTS;i++){
+        if(cover_tex[i]==t)cover_tex[i]=NULL;
+        if(download_icon_tex[i]==t)download_icon_tex[i]=NULL;
     }
+    for(int i=0;i<16;i++)if(shot_tex[i]==t)shot_tex[i]=NULL;
+    vita2d_wait_rendering_done();
+    vita2d_free_texture(t);
+    art_bytes-=entry->bytes;
+    memset(entry,0,sizeof(*entry));
 }
 
-/* One decoder per tick; all network requests are nonblocking and deduplicated.
- * Textures are only uploaded on the UI thread, outside a drawing pass. */
-static int prepare_image(int kind, int index, int *budget) {
-    int pi = kind == 2 ? view_post : index;
-    if (pi < 0 || pi >= g_nposts || (kind == 2 && (index < 0 || index >= shot_count))) return 0;
-    Post *p = &g_posts[pi];
-    const char *rel = kind == 1 ? p->cover_url : kind == 2 ? p->shot_url[index] : p->download_icon_url;
-    unsigned char *loaded = kind == 1 ? &cover_loaded[pi] : kind == 2 ? &shot_loaded[index] : &icon_loaded[pi];
-    vita2d_texture **target = kind == 1 ? &cover_tex[pi] : kind == 2 ? &shot_tex[index] : &download_icon_tex[pi];
-    if (*loaded == 2) return 0;
-    sync_request_image(rel);
-    char path[256];
-    if (rel && *rel) store_cache_path(rel, path, sizeof(path));
-    int cached = rel && *rel && fs_exists(path);
-    if ((!cached && *loaded) || *budget <= 0) return 0;
+static Artwork *art_oldest(void){
+    Artwork *old=NULL;
+    for(int i=0;i<ART_SLOTS;i++)
+        if(art[i].tex&&(!old||art[i].last<old->last))old=&art[i];
+    return old;
+}
+
+static void art_store(Artwork *entry,const char *key,vita2d_texture *t,int final){
+    unsigned bytes=vita2d_texture_get_stride(t)*vita2d_texture_get_height(t);
+    if(entry)art_release(entry);
+    while(art_bytes&&art_bytes+bytes>ART_BYTES)art_release(art_oldest());
+    if(!entry)for(int i=0;i<ART_SLOTS;i++)if(!art[i].tex){entry=&art[i];break;}
+    if(!entry){entry=art_oldest();art_release(entry);}
+    snprintf(entry->key,sizeof(entry->key),"%s",key);
+    entry->tex=t;entry->last=++art_clock;entry->bytes=bytes;entry->final=final;
+    art_bytes+=bytes;
+}
+
+/* Always rebind warm entries, even when this tick's decoder is busy. */
+static int prepare_image(int kind,int index,int *budget){
+    int pi=kind==2?view_post:index;
+    if(pi<0||pi>=g_nposts||(kind==2&&(index<0||index>=shot_count)))return 0;
+    Post *p=&g_posts[pi];
+    const char *rel=kind==1?p->cover_url:kind==2?p->shot_url[index]:p->download_icon_url;
+    if(rel&&(!*rel||strlen(rel)>200||strncmp(rel,"store/",6)||strstr(rel,"..")||strpbrk(rel,":\\?#")))rel=NULL;
+    ArtRetry *r=kind==1?&cover_retry[pi]:kind==2?&shot_retry[index]:&icon_retry[pi];
+    vita2d_texture **target=kind==1?&cover_tex[pi]:kind==2?&shot_tex[index]:&download_icon_tex[pi];
+    char key[288],path[256];
+    snprintf(key,sizeof(key),"%d/%d/%s/%d/%s",kind,p->pixel,p->slug,kind==2?index:0,rel?rel:"");
+    Artwork *hit=NULL;
+    for(int i=0;i<ART_SLOTS;i++)if(art[i].tex&&!strcmp(art[i].key,key)){hit=&art[i];break;}
+    int changed=0;
+    if(hit){
+        hit->last=++art_clock;
+        changed=*target!=hit->tex&&kind==1&&pi==feat;
+        *target=hit->tex;
+        if(hit->final)return changed;
+    }
+    if(now_s<r->retry)return changed;
+    int cached=0;
+    if(rel){
+        store_cache_path(rel,path,sizeof(path));
+        cached=fs_exists(path);
+        if(!cached)sync_request_image(rel);
+    }
+    if(!cached&&hit){r->retry=now_s+.15;return changed;}
+    if(*budget<=0)return changed;
     --*budget;
-    vita2d_texture *next = NULL;
-    if (kind == 3) {
-        if (cached) next = load_cached_image(path, 0);
-        if (!next) {
-            snprintf(path, sizeof(path), "app0:data/download-icons/%s.png", p->slug);
-            if (fs_exists(path)) next = vita2d_load_PNG_file(path);
+    vita2d_texture *next=cached?load_cached_image(path,kind==3?0:p->pixel):NULL;
+    int final=next!=NULL||!rel;
+    if(cached&&!next){
+        /* Allow transient GPU pressure to clear before refreshing a corrupt cache file once. */
+        if(++r->failures==2&&sceIoRemove(path)>=0)sync_request_image(rel);
+        r->retry=now_s+(r->failures<3?1.0:15.0);
+    }else if(!cached)r->retry=rel?now_s+.15:now_s+30;
+    if(!next&&!hit){
+        if(kind==3){
+            snprintf(path,sizeof(path),"app0:data/download-icons/%s.png",p->slug);
+            if(fs_exists(path))next=vita2d_load_PNG_file(path);
+        }else{
+            char wrt[32];
+            if(kind==2)snprintf(wrt,sizeof(wrt),"shot%d.wrt",index);
+            else snprintf(wrt,sizeof(wrt),"cover.wrt");
+            next=load_image(NULL,p->slug,wrt,p->pixel);
         }
-    } else {
-        char wrt[32];
-        if (kind == 2) snprintf(wrt, sizeof(wrt), "shot%d.wrt", index);
-        else snprintf(wrt, sizeof(wrt), "cover.wrt");
-        next = load_image(rel, p->slug, wrt, p->pixel);
     }
-    *loaded = cached || !rel || !*rel ? 2 : 1;
-    if (next) {
-        vita2d_wait_rendering_done();
-        if (*target) vita2d_free_texture(*target);
-        *target = next;
-        return kind == 1 && pi == feat;
+    if(!next)return changed;
+    if((uint64_t)vita2d_texture_get_stride(next)*vita2d_texture_get_height(next)>ART_BYTES){
+        vita2d_free_texture(next);r->retry=now_s+30;return changed;
     }
-    return 0;
+    art_store(hit,key,next,final);
+    *target=next;
+    return kind==1&&pi==feat;
+}
+
+static void load_covers(void){
+    int budget=1;
+    if(feat>=0&&feat<g_nposts&&g_posts[feat].cover)prepare_image(1,feat,&budget);
 }
 
 static void prepare_visible_images(void) {
     static double next_tick;
-    if (now_s < next_tick) return;
-    next_tick = now_s + .10;
+    if (now_s < next_tick && !art_rebind) return;
+    art_rebind=0;
+    next_tick = now_s + .030;
     int budget = 1, mosaic = 0;
-    if (viewer >= 0) mosaic |= prepare_image(2, viewer, &budget);
+    if (viewer >= 0) {prepare_image(2, viewer, &budget);return;}
     if (first_sync || !started) {
         if (feat >= 0 && feat < g_nposts) mosaic |= prepare_image(1, feat, &budget);
     } else {
@@ -4868,7 +4979,7 @@ static void prepare_visible_images(void) {
             else if (o->type == OP_STAGE) mosaic |= prepare_image(1, feat, &budget);
         }
     }
-    if (mosaic) make_mosaic();
+    if (mosaic) {vita2d_wait_rendering_done();make_mosaic();}
 }
 
 /* ================================================================ loja: sync, fila e auto-atualização */
@@ -5001,6 +5112,7 @@ static void apply_sync(void) {
     view_post = -1;
     for (int i = 0; i < g_nposts && cur[0]; i++)
         if (!strcmp(g_posts[i].slug, cur)) view_post = i;
+    if(viewer>=0&&(view_post<0||viewer>=g_posts[view_post].shots))select_shot(-1);
     if (view == V_POST && view_post < 0) {
         go(V_HOME, 0);
     } else {
@@ -5139,7 +5251,10 @@ static void tick_store(void) {
             }
             char t[256];
             if (j->state == J_DONE) {
-                if(j->background&&j->bg_fileonly==LP_DATA_VPK_FILE){sfx("complete");snprintf(t,sizeof(t),"%s: %s",j->name,lang==LANG_PT?"download concluído, pronto para instalar":"download complete, ready to install");toast(t);continue;}
+                if((j->background||j->kind==JK_BETA_FILE)&&j->bg_fileonly==LP_DATA_BETA_ZIP){
+                    sfx("complete");toast(jobs_install_ready(j)?(lang==LANG_PT?"Dados prontos para instalar":"Data ready to install"):j->msg);continue;
+                }
+                if((j->background||j->kind==JK_BETA_FILE)&&j->bg_fileonly==LP_DATA_VPK_FILE){sfx("complete");snprintf(t,sizeof(t),"%s: %s",j->name,lang==LANG_PT?"download concluído, pronto para instalar":"download complete, ready to install");toast(t);continue;}
                 /* guarda o que foi instalado e em qual versão */
                 int kind = j->kind == JK_TRANS ? DL_TRANS : j->kind == JK_APP_FILES ? DL_APP_FILES
                          : j->kind == JK_TAI_PLUGIN ? DL_TAI_PLUGIN
@@ -5148,7 +5263,9 @@ static void tick_store(void) {
                 char path[192];
                 if (kind == DL_TRANS) snprintf(path, sizeof(path), "ux0:rePatch/%s", j->tids[0]);
                 else snprintf(path, sizeof(path), "%s", j->msg);
-                if(!j->background||j->dl>=0)reg_set(j->slug, j->dl, kind, j->version, j->name, path);
+                int reg_index=j->dl;
+                if(kind==DL_VPK&&(!strcmp(j->slug,"no-im-not-a-human")||lp_beta_url(j->url)))reg_index=BETA_REG_VPK;
+                if(reg_index>=0)reg_set(j->slug,reg_index,kind,j->version,j->name,path);
                 sfx("complete");
                 if (j->kind == JK_TAI_PLUGIN)
                     snprintf(t,sizeof(t),"%s: %s",j->name,
@@ -5442,8 +5559,8 @@ static void draw_data_choice(void) {
     title_draw(heading, x + (w - title_width(heading, 2)) / 2, y + 26, 2, C_WHITE);
     body_draw(closed_beta?(lang==LANG_PT?"Para jogar: Key valida e Wi-Fi.":"Playing requires a valid Key and Wi-Fi."):(lang == LANG_PT ? "Escolha onde o download deve continuar." : "Choose where the download should continue."), x + 34, y + 82, C_MUTED);
     if(closed_beta)body_draw(lang==LANG_PT?"Baixar nao concede acesso a Beta.":"Downloading does not grant beta access.",x+34,y+106,C_TEXT);
-    const char *labels[2] = {closed_beta?(lang==LANG_PT?"CONTINUAR":"CONTINUE"):(lang == LANG_PT ? "NA LOJA" : "IN STORE"),
-                             closed_beta?(lang==LANG_PT?"CANCELAR":"CANCEL"):(lang == LANG_PT ? "SEGUNDO PLANO" : "IN BACKGROUND")};
+    const char *labels[2] = {closed_beta&&!background_downloads?(lang==LANG_PT?"CONTINUAR":"CONTINUE"):(lang == LANG_PT ? "NA LOJA" : "IN STORE"),
+                             closed_beta&&!background_downloads?(lang==LANG_PT?"CANCELAR":"CANCEL"):(lang == LANG_PT ? "SEGUNDO PLANO" : "IN BACKGROUND")};
     for (int i = 0; i < 2; ++i) {
         WsDownloadChoiceRect hit=ws_download_choice_rect(i);float bx=hit.x,by=hit.y;
         unsigned bg = i == data_choice_row ? C_WHITE : C_DARK;
@@ -5456,12 +5573,15 @@ static void draw_data_choice(void) {
         const char *detail=data_choice_dl==0?(lang==LANG_PT?"VPK: 35 MB. Nao baixa os dados.":"VPK: 35 MB. Does not download game data."):data_choice_dl==1?(lang==LANG_PT?"Somente dados: 558 MB; 1,42 GB extraidos.":"Data only: 558 MB; 1.42 GB extracted."):(lang==LANG_PT?"VPK + dados necessarios (35 + 558 MB).":"VPK + required game data (35 + 558 MB).");
         body_draw(detail,x+34,y+218,C_MUTED);
         body_draw(data_choice_dl==0?(lang==LANG_PT?"Os dados precisam ser instalados a parte.":"Game data must be installed separately."):(lang==LANG_PT?"A Store reaproveita os dados instalados.":"The Store reuses installed game data."),x+34,y+244,C_SOFT);
-        body_draw(lang==LANG_PT?"X confirma   O cancela":"X confirms   O cancels",x+34,y+270,C_SOFT);
+        body_draw(background_downloads?(lang==LANG_PT?"LiveArea: finalize em Downloads.":"LiveArea: finish in Downloads."):(lang==LANG_PT?"X confirma   O cancela":"X confirms   O cancels"),x+34,y+270,C_SOFT);
         return;
     }
     body_draw(lang == LANG_PT ? "Atualizou? Reinicie o Vita antes da LiveArea." :
                                 "Updated? Restart before using LiveArea.",x+34,y+218,C_MUTED);
-    int is_vpk=data_choice_beta?1:g_posts[data_choice_post].dls[data_choice_dl].type==DL_VPK;
+    int is_vpk=!data_choice_beta&&g_posts[data_choice_post].dls[data_choice_dl].type==DL_VPK;
+#ifdef WS_BETA_TEST
+    if(data_choice_beta){BetaProject bp;is_vpk=beta_project(g_posts[data_choice_post].slug,&bp)&&data_choice_dl>=0&&data_choice_dl<bp.count&&(!strcmp(bp.assets[data_choice_dl].type,"vpk")||!strcmp(bp.slug,"no-im-not-a-human"));}
+#endif
     body_draw(is_vpk?(lang==LANG_PT?"Após baixar, instale pela tela Downloads.":"After downloading, install from Downloads."):(lang==LANG_PT?"X confirma   O cancela":"X confirms   O cancels"),x+34,y+244,C_SOFT);
 }
 
@@ -5486,13 +5606,13 @@ static void draw_update_notes(void) {
     /* Concise, user-visible update notes MUST change with every release. */
 #if WS_BACKGROUND_DATA
     static const char *pt[] = {
-        "Endereço do catálogo atualizado.",
-        "Compatível com o novo repositório do site.",
-        "Capturas HD e melhorias anteriores mantidas."};
+        "VPK e dados beta em segundo plano.",
+        "Abra os jogos beta instalados pela loja.",
+        "Capas e capturas recentes ficam em cache."};
     static const char *en[] = {
-        "Catalog address updated.",
-        "Compatible with the renamed website repository.",
-        "HD screenshots and earlier improvements retained."};
+        "Background beta VPK and data downloads.",
+        "Open installed beta games in the Store.",
+        "Recent covers and screenshots stay cached."};
 #else
     static const char *pt[] = {
         "RE4: MediaFire como servidor prioritario.",
@@ -5519,7 +5639,7 @@ int main(void) {
     for (int l = 0; l < 2; l++)
         for (int k = 0; k < S_COUNT; k++) utf8_to_latin1(UI_UTF8[l][k], UI[l][k], sizeof(UI[l][k]));
 
-    vita2d_init();
+    if(vita2d_init_advanced(2u*1024*1024)<0)return 1;
     vita2d_set_clear_color(C_BG);
     vita2d_set_vblank_wait(1);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
@@ -5900,6 +6020,8 @@ int main(void) {
         prepare_visible_images();
         update_viewer_image();
         vita2d_set_clear_color(started ? C_BG : RGBA8(0, 0, 0, 0xFF));
+        /* libvita2d reuses transient vertex storage on the next begin. */
+        vita2d_wait_rendering_done();
         vita2d_start_drawing();
         vita2d_clear_screen();
         if (first_sync) {

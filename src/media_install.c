@@ -38,6 +38,13 @@ static int hash_file(const char *name,char out[65],uint64_t *size){
  while((n=fread(buffer,1,sizeof(buffer),f))>0){if(active_cancel&&*active_cancel){bad=1;break;}*size+=n;SHA256_Update(&context,buffer,n);}
  if(ferror(f))bad=1;fclose(f);SHA256_Final(hash,&context);digest_hex(hash,out);return bad?-1:0;
 }
+int ws_media_verify(const char *path,const char *sha,uint64_t size,volatile int *cancel){
+ char digest[65];uint64_t bytes=0;
+ active_cancel=cancel;
+ int ok=hash_file(path,digest,&bytes)==0&&bytes==size&&!strcmp(digest,sha);
+ active_cancel=NULL;
+ return ok;
+}
 static int matches(const char *path,const Entry *entry){char sha[65];uint64_t size;struct STAT st;if(STAT(path,&st)||st.st_size<0||(uint64_t)st.st_size!=entry->size)return 0;return hash_file(path,sha,&size)==0&&size==entry->size&&!strcmp(sha,entry->sha);}
 static int parents(const char *file){char path[1024];size_t i,n=strlen(file);if(n>=sizeof(path))return -1;memcpy(path,file,n+1);for(i=1;i<n;i++)if(path[i]=='/'){struct STAT st;path[i]=0;if(STAT(path,&st)&&MKDIR(path)&&errno!=EEXIST)return -1;path[i]='/';}return 0;}
 static int load_manifest(const char *path,Entry **out,unsigned *count,char id[65]){

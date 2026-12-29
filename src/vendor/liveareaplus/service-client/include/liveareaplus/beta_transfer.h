@@ -19,7 +19,7 @@ static inline int lp_beta_url(const char*u){
  if(!sep||sep==p||sep-p>63||!sep[1]||strlen(sep+1)>63||strchr(sep+1,'/'))return 0;
  for(const char*q=p;*q;q++)if(!((*q>='a'&&*q<='z')||(*q>='0'&&*q<='9')||*q=='-'||*q=='/'))return 0;return 1;
 }
-static inline int lp_beta_job(const LpDataJob*j){return j&&j->reserved==LP_DATA_VPK_FILE&&(!strcmp(j->owner,"WFFS00042")||!strcmp(j->owner,"WFFS90042"))&&lp_beta_url(j->url)&&lp_beta_hex(j->sha256,64)&&j->total>0;}
+static inline int lp_beta_job(const LpDataJob*j){return j&&(j->reserved==LP_DATA_VPK_FILE||j->reserved==LP_DATA_BETA_ZIP)&&(!strcmp(j->owner,"WFFS00042")||!strcmp(j->owner,"WFFS90042"))&&lp_beta_url(j->url)&&lp_beta_hex(j->sha256,64)&&j->total>0;}
 /* Transfer IDs identify accounting events, not authorization. Stable per queue token. */
 static inline void lp_beta_transfer(const LpDataJob*j,char out[33]){LP_BETA_PRINT(out,33,"%08x%.24s",(unsigned)j->token,j->sha256);}
 static inline int lp_beta_request(const LpDataJob*j,const char*url,const char*device,const char*credential,unsigned long long at,char*out,size_t cap){

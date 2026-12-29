@@ -10,6 +10,20 @@
 #define LP_VPK_SNPRINTF snprintf
 #endif
 #define LP_DATA_VPK_FILE 2u
+#define LP_DATA_BETA_ZIP 3u
+#define LP_ZIP_READY "ux0:data/LiveAreaPlusService/beta-zip.ready"
+#define LP_ZIP_TAG "LiveAreaBetaZip1"
+static inline int lp_zip_name_valid(const char*s){
+ if(!s||!*s||*s=='.')return 0;
+ size_t n=0;
+ for(;s[n];n++)if(n>=127||(unsigned char)s[n]<32||s[n]==127||strchr("/\\:*?\"<>|",s[n]))return 0;
+ return n>4&&!strcmp(s+n-4,".zip");
+}
+static inline int lp_zip_candidate(const char*name,unsigned number,char*out,size_t cap){
+ if(!lp_zip_name_valid(name)||number>999||cap<8)return -1;
+ int n=number?LP_VPK_SNPRINTF(out,cap,"%.*s (%u).zip",(int)strlen(name)-4,name,number):LP_VPK_SNPRINTF(out,cap,"%s",name);
+ return n>0&&(size_t)n<cap?0:-1;
+}
 #define LP_VPK_READY "ux0:data/LiveAreaPlusService/vpk-download.ready"
 #define LP_VPK_TAG "LiveAreaVpkDownload1"
 static inline int lp_vpk_name_valid(const char*s){

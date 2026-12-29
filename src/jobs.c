@@ -93,7 +93,7 @@ void jobs_cancel(int id) {
 void jobs_clear_finished(void) {
     lock();
     for (int i = 0; i < MAX_JOBS; i++)
-        if (jobs[i].used && jobs[i].state >= J_DONE) {if(jobs[i].background&&jobs[i].background_token)ws_bg_forget(jobs[i].background_token);jobs[i].used = 0;}
+        if (jobs[i].used && jobs[i].state >= J_DONE && !jobs[i].bg_install_queued) {if(jobs[i].background&&jobs[i].background_token)ws_bg_forget(jobs[i].background_token);jobs[i].used = 0;}
     version++;
     unlock();
 }
@@ -105,7 +105,7 @@ static Job *slot(void) {
         if (!jobs[i].used) j = &jobs[i];
     if (!j)
         for (int i = 0; i < MAX_JOBS; i++)
-            if (jobs[i].state >= J_DONE && !(jobs[i].background&&jobs[i].bg_fileonly==LP_DATA_VPK_FILE&&!jobs[i].bg_installed) && (!j || jobs[i].id < j->id)) j = &jobs[i];
+            if (jobs[i].state >= J_DONE && !jobs_install_ready(&jobs[i])&&!jobs[i].bg_install_queued && (!j || jobs[i].id < j->id)) j = &jobs[i];
     if (!j) return NULL;
     memset(j, 0, sizeof(*j));
     j->used = 1;
@@ -173,32 +173,36 @@ static int jobs_add_mode(const Post *p, int dl, const char *title, int confirm_r
 int jobs_add(const Post*p,int dl,const char*title,int replace){return jobs_add_mode(p,dl,title,replace,0);}
 int jobs_add_background(const Post*p,int dl,const char*title){return jobs_add_mode(p,dl,title,0,1);}
 
-int jobs_vpk_ready(const Job*j){return j&&j->background&&j->bg_fileonly==LP_DATA_VPK_FILE&&j->state==J_DONE&&!j->bg_install_queued&&!j->bg_installed;}
+int jobs_install_ready(const Job*j){return j&&(j->background||j->kind==JK_BETA_FILE)&&
+ (j->bg_fileonly==LP_DATA_VPK_FILE||(j->bg_fileonly==LP_DATA_BETA_ZIP&&!strcmp(j->slug,"no-im-not-a-human")))&&j->state==J_DONE&&!j->bg_install_queued&&!j->bg_installed;}
 int jobs_install_downloaded(int id){
  lock();Job*source=NULL;for(int i=0;i<MAX_JOBS;i++)if(jobs[i].used&&jobs[i].id==id){source=&jobs[i];break;}
- if(!jobs_vpk_ready(source)){unlock();return -1;}
+ if(!jobs_install_ready(source)){unlock();return -1;}
  // Explicit user action only; never treat a completed transfer as an installation.
- if(strncmp(source->msg,"ux0:Downloads/",14)||!lp_vpk_name_valid(source->msg+14)){unlock();return -1;}
+ const char *prefix=source->background?"ux0:Downloads/":"ux0:Downloads/Beta/";
+ const char *leaf=source->msg+strlen(prefix);
+ if(strncmp(source->msg,prefix,strlen(prefix))||
+   !(source->bg_fileonly==LP_DATA_BETA_ZIP?lp_zip_name_valid(leaf):lp_vpk_name_valid(leaf))){unlock();return -1;}
  Job copy=*source;Job*j=slot();if(!j){unlock();return -1;}int new_id=j->id;
  *j=copy;j->id=new_id;j->background=0;j->background_token=0;j->bg_install_queued=j->bg_installed=0;j->downloaded_from_token=copy.background_token;
+ j->source_id=copy.id;j->bg_beta_report=0;j->kind=copy.bg_fileonly==LP_DATA_BETA_ZIP?JK_DATA:JK_VPK;
  snprintf(j->local_vpk,sizeof(j->local_vpk),"%s",copy.msg);j->msg[0]=0;j->seen=0;j->phase=0;memset(&j->pr,0,sizeof(j->pr));j->state=J_QUEUED;
- if(source!=j)source->bg_install_queued=1;version++;unlock();return new_id;
+ source->bg_install_queued=1;
+ version++;unlock();return new_id;
 }
 
 
 #ifdef WS_BETA_TEST
 int jobs_add_beta_mode(const char*slug,int asset_index,int background){
     BetaProject p;if(!beta_project(slug,&p)||asset_index<0||asset_index>=p.count)return -1;
-    /* This install has a private data prerequisite. Keep it in the Store's
-       responsive worker so the VPK cannot be offered before its data is ready. */
-    if(!strcmp(slug,"no-im-not-a-human"))background=0;
+    if(background&&(strlen(p.slug)>=sizeof(jobs[0].slug)||strlen(p.version)>=sizeof(jobs[0].version)))return -1;
     const BetaAsset*a=&p.assets[asset_index];
-    if(background&&strcmp(a->type,"vpk"))return -1;
+    if(strcmp(a->type,"vpk")&&strcmp(a->type,"data"))return -1;
     char url[512];snprintf(url,sizeof(url),BETA_API "/v1/download/%s/%s",p.slug,a->id);
     lock();
     for(int i=0;i<MAX_JOBS;i++)if(jobs[i].used&&jobs[i].state<J_DONE&&(jobs[i].kind==JK_BETA_FILE||(jobs[i].background&&lp_beta_url(jobs[i].url)))&&!strcmp(jobs[i].url,url)){int id=jobs[i].id;unlock();return id;}
     Job*j=slot();if(!j){unlock();return -1;}
-    j->kind=JK_BETA_FILE;j->dl=background?0:-1;j->background=background;
+    j->kind=JK_BETA_FILE;j->dl=!strcmp(a->type,"data")?1:0;j->background=background;
     snprintf(j->slug,sizeof(j->slug),"%s",p.slug);snprintf(j->version,sizeof(j->version),"%s",p.version);
     if(background){
      snprintf(j->notification_titleid,sizeof(j->notification_titleid),"%s",WS_BG_OWNER);
@@ -220,12 +224,13 @@ int jobs_add_beta_mode(const char*slug,int asset_index,int background){
     set_state(j,J_QUEUED);unlock();return j->id;
 }
 int jobs_add_beta(const char*s,int a){return jobs_add_beta_mode(s,a,0);}
-int jobs_add_nothuman_public(int kind){
+int jobs_add_nothuman_public(int kind){return jobs_add_nothuman_mode(kind,0);}
+int jobs_add_nothuman_mode(int kind,int background){
  if(kind<0||kind>2)return -1;
  lock();
- for(int i=0;i<MAX_JOBS;i++)if(jobs[i].used&&jobs[i].state<J_DONE&&!strcmp(jobs[i].slug,"no-im-not-a-human")&&jobs[i].dl==kind){int id=jobs[i].id;unlock();return id;}
+ for(int i=0;i<MAX_JOBS;i++)if(jobs[i].used&&jobs[i].state<J_DONE&&jobs[i].kind==JK_NH_PUBLIC&&!strcmp(jobs[i].slug,"no-im-not-a-human")&&jobs[i].dl==kind){int id=jobs[i].id;unlock();return id;}
  Job*j=slot();if(!j){unlock();return -1;}
- j->kind=JK_NH_PUBLIC;j->dl=kind;snprintf(j->slug,sizeof(j->slug),"no-im-not-a-human");
+ j->kind=JK_NH_PUBLIC;j->dl=kind;j->background=background;snprintf(j->slug,sizeof(j->slug),"no-im-not-a-human");
  snprintf(j->name,sizeof(j->name),"NotHuman: %s",kind==1?"Game data":kind==2?"Install / Update":"VPK");snprintf(j->file,sizeof(j->file),"%s",kind==1?"NotHuman_Data.zip":"NotHuman.vpk");
  set_state(j,J_QUEUED);unlock();return j->id;
 }
@@ -475,6 +480,45 @@ static int app_apply_files(const char *src, const char *dst, const char *bak,
 }
 
 #ifdef WS_BETA_TEST
+static void background_submit(Job*j);
+static void submit_nh_file(Job*j,const BetaAsset*a,const char*url,int index){
+ j->dl=index;j->size_hint=j->pr.total=a->size;
+ if(url)snprintf(j->url,sizeof(j->url),"%s",url);
+ else snprintf(j->url,sizeof(j->url),BETA_API "/v1/download/%s/%s",j->slug,a->id);
+ snprintf(j->background_sha256,sizeof(j->background_sha256),"%s",a->sha256);
+ snprintf(j->file,sizeof(j->file),"%s",index==1?"NotHuman_Data.zip":"NotHuman.vpk");
+ snprintf(j->name,sizeof(j->name),"NotHuman: %s",index==1?"Game data":"VPK");
+ background_submit(j);
+}
+/* Both transfers are handed off before telling the user it is safe to exit. */
+static void queue_nh_files(Job*j,const BetaAsset*selected,const BetaAsset*data,char urls[][512]){
+ int want_vpk=!strcmp(selected->type,"vpk"),combined=want_vpk&&(!urls||j->dl==2);
+ if(!want_vpk||combined){
+  if(!ws_media_ready("ux0:data/NotHuman",data->sha256)){
+   if(!want_vpk){submit_nh_file(j,data,urls?urls[1]:NULL,1);return;}
+   Job *dep=NULL;
+   lock();
+   for(int i=0;i<MAX_JOBS;i++){
+    Job *other=&jobs[i];
+    if(other!=j&&other->used&&other->background&&other->background_token&&other->state<=J_DONE&&
+      other->bg_fileonly==LP_DATA_BETA_ZIP&&!strcmp(other->slug,j->slug)&&!strcmp(other->background_sha256,data->sha256)&&
+      (other->state<J_DONE||fs_exists(other->msg))){dep=other;break;}
+   }
+   if(!dep){
+    dep=slot();
+    if(dep){int id=dep->id;*dep=*j;dep->id=id;dep->state=J_RESOLVE;}
+   }
+   unlock();
+   if(!dep){fail(j,"No room for the game data in Downloads.");return;}
+   if(!dep->background_token)submit_nh_file(dep,data,urls?urls[1]:NULL,1);
+   if(!dep->background_token||dep->state>J_DONE){fail(j,"Could not queue game data.");return;}
+  }else if(!want_vpk){
+   j->background=0;j->kind=JK_DATA;j->dl=1;snprintf(j->msg,sizeof(j->msg),"ux0:data/NotHuman");set_state(j,J_DONE);return;
+  }
+ }
+ if(!j->pr.cancel)submit_nh_file(j,selected,urls?urls[0]:NULL,combined?2:0);
+ else set_state(j,J_CANCELED);
+}
 static Job *media_job;
 static void media_progress(const char *label,unsigned done,unsigned total){
  if(media_job){media_job->pr.done=done;media_job->pr.total=total;snprintf(media_job->msg,sizeof(media_job->msg),"%s",label);}
@@ -492,13 +536,39 @@ static int private_asset(Job*j,const BetaAsset*a,const char*path,const char*publ
  if(transfer[0])net_beta_complete(url,a->sha256,transfer);
  return 0;
 }
+static int install_nh_archive(Job*j,const char *data_zip,const char *archive_hash,int temporary){
+ const char *root="ux0:data/NotHuman",*stage=WS_DL "/nothuman-stage";
+ long long free_b;
+ fs_mkdir_p(WS_DL);
+  long long unpacked=inst_archive_bytes(data_zip);free_b=fs_free_space("ux0:");
+  if(unpacked<0||(free_b>=0&&(unpacked>INT64_MAX-16*1024*1024||free_b<unpacked+16*1024*1024))){if(temporary)sceIoRemove(data_zip);fail(j,unpacked<0?"Invalid data archive.":"Not enough free space to extract game data.");return -1;}
+  set_state(j,J_EXTRACT);snprintf(j->msg,sizeof(j->msg),"Preparing game data");
+  fs_rm_rf(stage);fs_mkdir_p(stage);
+  int result=inst_extract(data_zip,stage,NULL,0,&j->pr);if(temporary)sceIoRemove(data_zip);
+  char error[512]="";free_b=fs_free_space("ux0:");
+  if(result==0&&!j->pr.cancel){
+   media_job=j;result=ws_media_install(WS_DL "/nothuman-stage/NotHuman",root,free_b<0?UINT64_MAX:(uint64_t)free_b,media_progress,&j->pr.cancel,1,error);media_job=NULL;
+   if(result==0)result=ws_media_record_base(WS_DL "/nothuman-stage/NotHuman",root,archive_hash);
+  }
+  fs_rm_rf(stage);
+  if(result<0||j->pr.cancel){fail(j,j->pr.cancel?"Canceled":error[0]?error:"Could not install game data; existing files were preserved.");return -1;}
+ return 0;
+}
 static void run_nothuman_install(Job*j,int public_download){
  BetaProject p;const BetaAsset *selected=NULL,*data=NULL;
- const char *root="ux0:data/NotHuman",*stage=WS_DL "/nothuman-stage";
+ const char *root="ux0:data/NotHuman";
  const char *data_zip=WS_DL "/nothuman-data.zip",*vpk=WS_DL "/nothuman.vpk";
  char url[512],public_urls[2][512];
  if(public_download){
-  set_state(j,J_RESOLVE);if(nh_public_project(&p,public_urls)<0){fail(j,"Game download information unavailable. Retry after refreshing the Store.");return;}
+  set_state(j,J_RESOLVE);
+  int manifest=nh_public_project(&p,public_urls);
+  if(manifest<0){
+   const char *why="Could not reach the download server. Check Wi-Fi and try again.";
+   if(manifest==NH_MANIFEST_CLOCK)why="Check Settings > Date & Time on your PS Vita, then retry the download.";
+   else if(manifest==NH_MANIFEST_FORMAT)why="Invalid game download details. Refresh the Store and try again.";
+   else if(manifest==NH_MANIFEST_MEMORY)why="Not enough memory. Restart the Store and try again.";
+   fail(j,why);return;
+  }
   if(j->dl<0||j->dl>2){fail(j,"Invalid game download selection.");return;}
   selected=&p.assets[j->dl==1?1:0];data=&p.assets[1];j->size_hint=selected->size;snprintf(j->version,sizeof(j->version),"%s",p.version);
  }else{
@@ -511,24 +581,17 @@ static void run_nothuman_install(Job*j,int public_download){
  if(!selected||!data||strcmp(p.version,j->version)){fail(j,"Beta build changed. Refresh the project and retry.");return;}
  }
  if(j->pr.cancel){fail(j,"Canceled");return;}
+ if(j->background){
+  queue_nh_files(j,selected,data,public_download?public_urls:NULL);
+  return;
+ }
  if((!public_download||j->dl!=0)&&!ws_media_ready(root,data->sha256)){
   long long free_b=fs_free_space("ux0:");
   if(free_b>=0&&free_b<data->size+16*1024*1024){fail(j,"Not enough free space for the game-data download.");return;}
   fs_mkdir_p(WS_DL);
   snprintf(j->msg,sizeof(j->msg),"Downloading first-install game data");
   if(private_asset(j,data,data_zip,public_download?public_urls[1]:NULL)<0)return;
-  long long unpacked=inst_archive_bytes(data_zip);free_b=fs_free_space("ux0:");
-  if(unpacked<0||(free_b>=0&&(unpacked>INT64_MAX-16*1024*1024||free_b<unpacked+16*1024*1024))){sceIoRemove(data_zip);fail(j,unpacked<0?"Invalid data archive.":"Not enough free space to extract game data.");return;}
-  set_state(j,J_EXTRACT);snprintf(j->msg,sizeof(j->msg),"Preparing game data");
-  fs_rm_rf(stage);fs_mkdir_p(stage);
-  int result=inst_extract(data_zip,stage,NULL,0,&j->pr);sceIoRemove(data_zip);
-  char error[512]="";free_b=fs_free_space("ux0:");
-  if(result==0&&!j->pr.cancel){
-   media_job=j;result=ws_media_install(WS_DL "/nothuman-stage/NotHuman",root,free_b<0?UINT64_MAX:(uint64_t)free_b,media_progress,&j->pr.cancel,1,error);media_job=NULL;
-   if(result==0)result=ws_media_record_base(WS_DL "/nothuman-stage/NotHuman",root,data->sha256);
-  }
-  fs_rm_rf(stage);
-  if(result<0||j->pr.cancel){fail(j,j->pr.cancel?"Canceled":error[0]?error:"Could not install game data; existing files were preserved.");return;}
+  if(install_nh_archive(j,data_zip,data->sha256,1)<0)return;
  }else snprintf(j->msg,sizeof(j->msg),"Keeping installed game data");
  if(strcmp(selected->type,"vpk")){j->kind=JK_DATA;j->dl=1;snprintf(j->msg,sizeof(j->msg),"ux0:data/NotHuman");set_state(j,J_DONE);return;}
  if(j->pr.cancel){fail(j,"Canceled");return;}
@@ -560,6 +623,7 @@ static void run(Job *j) {
         if(result!=NET_OK||j->pr.cancel){sceIoRemove(part);fail(j,j->pr.cancel?"Canceled":net_error());return;}
         if(fs_exists(dst)||sceIoRename(part,dst)<0){sceIoRemove(part);fail(j,"Cannot finalize beta file");return;}
         if(transfer[0])net_beta_complete(j->url,j->background_sha256,transfer);
+        j->bg_fileonly=lp_vpk_name_valid(j->file)?LP_DATA_VPK_FILE:LP_DATA_BETA_ZIP;
         snprintf(j->msg,sizeof(j->msg),"%s",dst);set_state(j,J_DONE);return;
     }
 #endif
@@ -840,20 +904,23 @@ static void background_status(Job*j,const LpDataJob*s){
 
  int state=s->state==LP_DATA_QUEUED?J_QUEUED:s->state==LP_DATA_VERIFY?J_RESOLVE:s->state==LP_DATA_EXTRACT?J_EXTRACT:s->state==LP_DATA_WAIT||s->state==LP_DATA_COMMIT?J_INSTALL:s->state==LP_DATA_DONE?J_DONE:s->state==LP_DATA_ERROR?J_ERROR:s->state==LP_DATA_CANCELLED?J_CANCELED:J_DOWNLOAD;
  j->bg_fileonly=(int)s->reserved;
+ if(s->total)j->size_hint=s->total;
+ if(s->state==LP_DATA_DONE&&s->reserved==LP_DATA_VPK_FILE&&j->bg_installed&&
+    !strcmp(j->slug,"no-im-not-a-human")&&!fs_exists("ux0:app/NHVT00001/sce_sys/param.sfo"))j->bg_installed=0;
  if(s->state==LP_DATA_WAIT)bg_message(j,BG_MSG_WAIT,0);
  else if(s->state==LP_DATA_VERIFY)bg_message(j,BG_MSG_VERIFY,0);
  else if(state==J_DONE){
 #ifdef WS_BETA_TEST
  if(lp_beta_job(s))j->bg_beta_report=1;
 #endif
- j->bg_message_kind=BG_MSG_NONE;if(j->bg_fileonly)snprintf(j->msg,sizeof(j->msg),"ux0:Downloads/%s",s->filename);else snprintf(j->msg,sizeof(j->msg),"ux0:data/%s",s->root);j->dl=background_index(j);}
+ j->bg_message_kind=BG_MSG_NONE;if(j->bg_fileonly)snprintf(j->msg,sizeof(j->msg),"ux0:Downloads/%s",s->filename);else snprintf(j->msg,sizeof(j->msg),"ux0:data/%s",s->root);j->dl=(lp_beta_job(s)||s->reserved==LP_DATA_BETA_ZIP||!strcmp(s->slug,"no-im-not-a-human"))?s->download_index:background_index(j);}
  else if(state==J_ERROR)bg_message(j,BG_MSG_ERROR,s->result);
  else if(state==J_CANCELED){j->bg_message_kind=BG_MSG_NONE;j->msg[0]=0;}
  else bg_message(j,state==J_EXTRACT?BG_MSG_EXTRACT:state==J_INSTALL?BG_MSG_INSTALL:BG_MSG_QUEUED,0);
  if(j->state!=state)set_state(j,state);
 }
 static void background_restore(const LpDataJob*s){
- Job*j=slot();if(!j)return;j->background=1;j->background_token=s->token;j->kind=s->reserved==LP_DATA_VPK_FILE?JK_VPK:s->reserved==LP_DATA_R2_RE4?JK_FILE:JK_DATA;
+ Job*j=slot();if(!j)return;j->background=1;j->background_token=s->token;j->size_hint=s->total;snprintf(j->background_sha256,sizeof(j->background_sha256),"%s",s->sha256);j->kind=s->reserved==LP_DATA_VPK_FILE?JK_VPK:s->reserved==LP_DATA_R2_RE4?JK_FILE:JK_DATA;
  utf8_to_latin1(s->title,j->name,sizeof(j->name));snprintf(j->slug,sizeof(j->slug),"%s",s->slug);snprintf(j->version,sizeof(j->version),"%s",s->release);
  snprintf(j->url,sizeof(j->url),"%s",s->url);snprintf(j->file,sizeof(j->file),"%s",s->filename);j->dl=s->download_index;char installed[192];lp_data_path(installed,sizeof(installed),s->token,"store-installed");j->bg_installed=fs_exists(installed);background_status(j,s);
  if(s->state<LP_DATA_DONE)background_resume_needed=1;
@@ -862,7 +929,7 @@ static void background_refresh(void){
  static uint64_t last;uint64_t now=sceKernelGetProcessTimeWide();if(now-last<1000000)return;last=now;
  for(int i=0;i<MAX_JOBS;i++){
   Job*j=&jobs[i];if(!j->used||!j->background||!j->background_token)continue;
-  if(j->state==J_DONE&&j->dl<0){int dl=background_index(j);if(dl>=0){j->dl=dl;j->seen=0;set_state(j,J_DONE);}}
+  if(j->state==J_DONE&&j->dl<0&&!j->bg_fileonly){int dl=background_index(j);if(dl>=0){j->dl=dl;j->seen=0;set_state(j,J_DONE);}}
   if(j->state>=J_DONE)continue;
   LpDataJob status;
   if(ws_bg_status(j->background_token,&status)<0)continue;
@@ -881,9 +948,13 @@ static void background_submit(Job*j){
  set_state(j,J_RESOLVE);bg_message(j,BG_MSG_PREPARING,0);
  LpDataJob job={0};snprintf(job.slug,sizeof(job.slug),"%s",j->slug);snprintf(job.release,sizeof(job.release),"%s",j->version);
  snprintf(job.url,sizeof(job.url),"%s",j->url);snprintf(job.filename,sizeof(job.filename),"%s",j->file);snprintf(job.root,sizeof(job.root),"%s",j->background_root);snprintf(job.sha256,sizeof(job.sha256),"%s",j->background_sha256);
- if(j->kind==JK_VPK||j->kind==JK_BETA_FILE){job.reserved=LP_DATA_VPK_FILE;job.root[0]=0;j->bg_fileonly=LP_DATA_VPK_FILE;if(!lp_vpk_name_valid(job.filename))snprintf(job.filename,sizeof(job.filename),"download.vpk");}
+ if(j->kind==JK_BETA_FILE||j->kind==JK_NH_PUBLIC){
+  if(!lp_vpk_name_valid(job.filename)&&!lp_zip_name_valid(job.filename)){fail(j,"Invalid beta filename.");return;}
+  job.reserved=lp_zip_name_valid(job.filename)?LP_DATA_BETA_ZIP:LP_DATA_VPK_FILE;
+  job.root[0]=0;j->bg_fileonly=job.reserved;
+ }else if(j->kind==JK_VPK){job.reserved=LP_DATA_VPK_FILE;job.root[0]=0;j->bg_fileonly=LP_DATA_VPK_FILE;if(!lp_vpk_name_valid(job.filename))snprintf(job.filename,sizeof(job.filename),"download.vpk");}
  /* Catalog sizes may be rounded; the verified HTTP response defines total. */
- job.download_index=j->dl;job.total=!strcmp(job.slug,LP_DIAG_SLUG)?LP_DIAG_SIZE:0;
+ job.download_index=j->dl;job.total=j->kind==JK_NH_PUBLIC?j->size_hint:!strcmp(job.slug,LP_DIAG_SLUG)?LP_DIAG_SIZE:0;
 #ifdef WS_R2_TEST
  if(j->kind==JK_FILE&&!strcmp(j->url,LP_DATA_R2_URL)&&!strcmp(j->file,LP_DATA_R2_FILE)){
   job.reserved=0;job.total=LP_DATA_R2_SIZE;j->bg_fileonly=0;j->kind=JK_DATA;
@@ -900,10 +971,61 @@ static void background_submit(Job*j){
  if(j->pr.cancel){set_state(j,J_CANCELED);return;}
  int r=ws_bg_submit_icon(&job,j->name,j->notification_titleid,j->notification_icon);if(r<0){ws_log("resident: submit failed %08X",(unsigned)r);bg_message(j,BG_MSG_ERROR,r);set_state(j,j->pr.cancel?J_CANCELED:J_ERROR);return;}
  j->background_token=job.token;if(j->pr.cancel)ws_bg_cancel(job.token);
+ if(j->bg_fileonly==LP_DATA_BETA_ZIP&&!strcmp(j->slug,"no-im-not-a-human")){
+  for(int i=0;i<MAX_JOBS;i++)if(&jobs[i]!=j&&jobs[i].used&&jobs[i].background&&!jobs[i].background_token&&jobs[i].state==J_RESOLVE&&!strcmp(jobs[i].slug,j->slug)){
+   bg_message(j,BG_MSG_PREPARING,0);set_state(j,J_DOWNLOAD);return;
+  }
+ }
  bg_message(j,BG_MSG_QUEUED,0);set_state(j,J_DOWNLOAD);
 }
 
+#ifdef WS_BETA_TEST
+static int install_nh_dependency(Job*j){
+ BetaProject p;char urls[2][512];const BetaAsset *data=NULL;int matched=0;
+ net_init();
+ if(lp_beta_url(j->url)?!beta_project(j->slug,&p):nh_public_project(&p,urls)<0){
+  fail(j,"Refresh the beta before installing.");return -1;
+ }
+ for(int k=0;k<p.count;k++){
+  const BetaAsset *a=&p.assets[k];
+  if(!strcmp(a->type,"vpk")&&!strcmp(a->sha256,j->background_sha256))matched++;
+  if(!strcmp(a->type,"data")&&!strcmp(a->name,"NotHuman_Data.zip")){if(data){fail(j,"Ambiguous data.");return -1;}data=a;}
+ }
+ if(matched!=1||!data){fail(j,"Game release changed. Refresh the Store.");return -1;}
+ if(ws_media_ready("ux0:data/NotHuman",data->sha256))return 0;
+ char path[192]="";uint32_t token=0;
+ lock();
+ for(int i=0;i<MAX_JOBS;i++){
+  Job *d=&jobs[i];
+  if(d->used&&d->background&&d->state==J_DONE&&d->bg_fileonly==LP_DATA_BETA_ZIP&&
+     !strcmp(d->slug,j->slug)&&!strcmp(d->background_sha256,data->sha256)&&
+     !strncmp(d->msg,"ux0:Downloads/",14)&&lp_zip_name_valid(d->msg+14)&&fs_exists(d->msg)){
+   snprintf(path,sizeof(path),"%s",d->msg);token=d->background_token;break;
+  }
+ }
+ unlock();
+ if(!token){fail(j,"Finish the game data download first.");return -1;}
+ if(!ws_media_verify(path,data->sha256,data->size,&j->pr.cancel)){fail(j,"Invalid game data.");return -1;}
+ if(install_nh_archive(j,path,data->sha256,0)<0)return -1;
+ char mark[192];lp_data_path(mark,sizeof(mark),token,"store-installed");fs_write(mark,"1",1);
+ for(int i=0;i<MAX_JOBS;i++)if(jobs[i].used&&jobs[i].background_token==token)jobs[i].bg_installed=1;
+ return 0;
+}
+#endif
 static void install_downloaded(Job*j){
+ set_state(j,J_RESOLVE);
+#ifdef WS_BETA_TEST
+ if((lp_beta_url(j->url)||!strcmp(j->slug,"no-im-not-a-human"))&&(!j->background_sha256[0]||!ws_media_verify(j->local_vpk,j->background_sha256,j->size_hint,&j->pr.cancel))){
+  fail(j,"Downloaded file missing or changed.");goto finished;
+ }
+ if(j->bg_fileonly==LP_DATA_BETA_ZIP){
+  if(!ws_media_ready("ux0:data/NotHuman",j->background_sha256)&&install_nh_archive(j,j->local_vpk,j->background_sha256,0)<0)goto finished;
+  j->dl=1;snprintf(j->msg,sizeof(j->msg),"ux0:data/NotHuman");set_state(j,J_DONE);goto finished;
+ }
+ if(!strcmp(j->slug,"no-im-not-a-human")&&j->dl==2&&install_nh_dependency(j)<0)goto finished;
+ if(lp_beta_url(j->url)||!strcmp(j->slug,"no-im-not-a-human"))j->dl=0;
+ if(j->pr.cancel){set_state(j,J_CANCELED);goto finished;}
+#endif
  SceIoStat st={0};int r=sceIoGetstat(j->local_vpk,&st);
  if(r<0||st.st_size<=0){fail(j,"VPK downloaded file was not found.");}
  else{
@@ -915,9 +1037,10 @@ static void install_downloaded(Job*j){
    if(r<0)fail(j,inst_error());else{snprintf(j->msg,sizeof(j->msg),"ux0:app/%s",inst_last_titleid());set_state(j,J_DONE);}
   }
  }
+ finished: ;
  const int installed=j->state==J_DONE;
- if(installed){char p[192];lp_data_path(p,sizeof(p),j->downloaded_from_token,"store-installed");if(fs_write(p,"1",1)<0)ws_log("background VPK: cannot save installed marker");}
- for(int i=0;i<MAX_JOBS;i++)if(jobs[i].used&&jobs[i].background_token==j->downloaded_from_token){jobs[i].bg_install_queued=0;if(installed)jobs[i].bg_installed=1;}
+ if(installed&&j->downloaded_from_token){char p[192];lp_data_path(p,sizeof(p),j->downloaded_from_token,"store-installed");if(fs_write(p,"1",1)<0)ws_log("background VPK: cannot save installed marker");}
+ for(int i=0;i<MAX_JOBS;i++)if(jobs[i].used&&jobs[i].id==j->source_id){jobs[i].bg_install_queued=0;if(installed)jobs[i].bg_installed=1;}
  version++;
 }
 
@@ -948,6 +1071,14 @@ static int worker(SceSize args, void *argp) {
             sceKernelDelayThread(150 * 1000);
             continue;
         }
+        #ifdef WS_BETA_TEST
+        if(j->background&&(j->kind==JK_NH_PUBLIC||(j->kind==JK_BETA_FILE&&!strcmp(j->slug,"no-im-not-a-human")))){
+            set_state(j,J_RESOLVE);
+            net_init();
+            if(!net_online(5000)){fail(j,"Check Wi-Fi and try again.");continue;}
+            run_nothuman_install(j,j->kind==JK_NH_PUBLIC);continue;
+        }
+#endif
         if(j->background){background_submit(j);continue;}
         if(j->local_vpk[0]){install_downloaded(j);continue;}
         net_init();

@@ -9,6 +9,18 @@
 #include <stdio.h>
 #include <string.h>
 #define SCE_SHELL_UTIL_LOCK_TYPE_PS_BTN 1
+#include "vendor/liveareaplus/beta_transfer.h"
+static Job jobs[MAX_JOBS];
+static void lock(void){}
+static void unlock(void){}
+static Job *slot(void){memset(jobs,0,sizeof(jobs));jobs[0].used=1;return jobs;}
+static int sent_zip,sent_vpk;
+static void background_submit(Job*j){
+ assert(j->background&&strlen(j->background_sha256)==64&&j->size_hint>0);
+ if(j->dl==1){assert(lp_zip_name_valid(j->file));sent_zip++;j->bg_fileonly=LP_DATA_BETA_ZIP;}
+ else {assert(lp_vpk_name_valid(j->file));sent_vpk++;}
+ j->background_token=7;j->state=J_DOWNLOAD;
+}
 static BetaProject project;
 static int access_ok=1,ready,downloads_data,downloads_vpk,installs,extracts,records,fail_download,fail_extract,fail_media,cancel_download,fail_record;
 static long long space=4000000000LL,unpacked=1423000000LL;
@@ -17,7 +29,7 @@ static void set_state(Job*j,int s){j->state=s;}
 static void fail(Job*j,const char*s){j->state=j->pr.cancel?J_CANCELED:J_ERROR;snprintf(j->msg,sizeof(j->msg),"%s",s);}
 static int check_space(Job*j,double factor){(void)j;(void)factor;return 1;}
 int beta_project(const char*s,BetaProject*p){beta_lookups++;if(!access_ok||strcmp(s,project.slug))return 0;*p=project;return 1;}
-int nh_public_project(BetaProject*p,char urls[2][512]){if(manifest_fail)return -1;*p=project;strcpy(urls[0],"https://downloads.wolffsroom.store/v1/download/nothuman/0.20-bootfix1/NoNotHuman-Vita-v0.20-ExternalData.vpk");strcpy(urls[1],"https://downloads.wolffsroom.store/v1/download/nothuman/0.20/NotHuman_Data.zip");return 0;}
+int nh_public_project(BetaProject*p,char urls[2][512]){if(manifest_fail)return -manifest_fail;*p=project;strcpy(urls[0],"https://downloads.wolffsroom.store/v1/download/nothuman/0.20-bootfix1/NoNotHuman-Vita-v0.20-ExternalData.vpk");strcpy(urls[1],"https://downloads.wolffsroom.store/v1/download/nothuman/0.20/NotHuman_Data.zip");return 0;}
 int net_nothuman_download(const char*u,const char*p,NetProgress*pr,long long size,const char*h){
  if(!download_dir_exists)return NET_DISK;(void)p;assert(strstr(u,"https://downloads.wolffsroom.store/")&&size>0&&strlen(h)==64);public_transfers++;
  if(strstr(u,"NotHuman_Data.zip")){downloads_data++;last_transfer_kind=1;assert(size==project.assets[1].size&&!strcmp(h,project.assets[1].sha256));}else{downloads_vpk++;last_transfer_kind=0;assert(size==project.assets[0].size&&!strcmp(h,project.assets[0].sha256));}

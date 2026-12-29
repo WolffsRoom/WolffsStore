@@ -7,7 +7,7 @@ typedef struct {
     char path[WS_IMAGE_PATH_CAP];
     unsigned order;
     int state; /* 0 unused, 1 pending, 2 active, 3 completed */
-    double retry_at;
+    double retry_at,wanted_at;
 } WsImageRequest;
 typedef struct {
     WsImageRequest entries[WS_IMAGE_QUEUE_CAP];

@@ -14,7 +14,7 @@ enum { JK_VPK, JK_TRANS, JK_PLUGIN, JK_FILE, JK_SELF, JK_DATA, JK_APP_FILES, JK_
 #define MAX_JOBS 24
 
 typedef struct {
-    int id, kind;
+    int id, kind, source_id;
     int background;
     uint32_t background_token;
     volatile int paused,can_pause;
@@ -44,12 +44,13 @@ typedef struct {
     int seen;               /* a interface já avisou do resultado */
 } Job;
 
-int jobs_vpk_ready(const Job *job);
+int jobs_install_ready(const Job *job);
 int jobs_install_downloaded(int id);
 void jobs_init(void);
 void jobs_set_language(int lang);
 #ifdef WS_BETA_TEST
 int jobs_add_beta(const char*slug,int asset_index);
+int jobs_add_nothuman_mode(int kind,int background);
 int jobs_add_nothuman_public(int kind); /* 0: VPK only, 1: data only, 2: coordinated install/update */
 int jobs_add_beta_mode(const char*slug,int asset_index,int background);
 #endif
